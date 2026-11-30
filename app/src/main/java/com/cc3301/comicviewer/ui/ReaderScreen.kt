@@ -915,19 +915,14 @@ private fun ReaderSessionBody(
             // 位置记顶部可见页；比例窗口的两颗锚是它自己与**当前页**（视口中线所在页，与菜单同一口径）。
             // 两者差一页是常态，因此分开算、一起记。
             first?.let {
-                Triple(
-                    ReaderViewportPosition(it.index, -it.offset, it.size),
-                    host.currentPage(),
-                    listState.isScrollInProgress,
-                )
+                ReaderViewportPosition(it.index, -it.offset, it.size) to host.currentPage()
             }
-        }.filterNotNull().collect { (position, currentPage, scrolling) ->
+        }.filterNotNull().collect { (position, currentPage) ->
             sessionState.recordScrollAnchor(
                 readerScrollAnchor(position.page, position.offsetPx, position.pageHeightPx),
                 currentPage,
             )
             latestPosition.value = position
-            focusProbe.onPositionChanged(position, scrolling)
         }
     }
 
@@ -1000,13 +995,6 @@ private fun ReaderSessionBody(
     }
 
     val currentPage by remember(host) { derivedStateOf { host.currentPage() } }
-
-    // 当前页每变一次一行：与 seek 行对齐，就能看出跳页之后是谁又把页改回去了
-    LaunchedEffect(host) {
-        snapshotFlow { currentPage }.collect { page ->
-            PerfTiming.log { "readerCurrentPage page=" + page }
-        }
-    }
 
     // 本次打开里第一次真的画出图的页：页图淡入只给它（回看 / 重进直接上屏）。
     // 记录按书重建：换书 = 新的一次打开。
@@ -1511,13 +1499,7 @@ private fun ReaderSessionBody(
                 pageCount = handle.pageCount,
                 handle = handle,
                 bookId = bookId,
-                onSeek = { target ->
-                    PerfTiming.log { "readerSeek phase=accept target=" + target + " current=" + currentPage }
-                    scope.launch {
-                        host.goTo(target)
-                        PerfTiming.log { "readerSeek phase=landed target=" + target + " current=" + currentPage }
-                    }
-                },
+                onSeek = { target -> scope.launch { host.goTo(target) } },
                 onPrevBook = {
                     scope.launch {
                         val prev = neighborId(prev = true)
