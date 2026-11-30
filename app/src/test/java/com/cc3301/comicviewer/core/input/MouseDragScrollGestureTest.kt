@@ -7,7 +7,8 @@ import org.junit.Test
 /**
  * 鼠标左键拖动滚动（纯函数落点）：
  * 触摸斜率以内不算拖动（左键单击不受影响）、越过斜率后按增量跟手滚动、松手按指针速度给惯性、
- * 被下拉更新消费的整段让位、触摸源一律不介入、跨过窗口失焦的段整段作废。
+ * 被下拉更新消费的整段让位、触摸源一律不介入、跨过窗口失焦的段整段作废、
+ * 从边的系统手势带内起手的整段作废（不滚、不给惯性）。
  */
 class MouseDragScrollGestureTest {
 
@@ -19,8 +20,14 @@ class MouseDragScrollGestureTest {
         y: Float = 0f,
         fromMousePrimary: Boolean = true,
         epoch: Int = 0,
+        inSystemGestureBand: Boolean = false,
     ) = handle(
-        MouseDragInput.Down(y = y, fromMousePrimary = fromMousePrimary, focusEpoch = epoch),
+        MouseDragInput.Down(
+            y = y,
+            fromMousePrimary = fromMousePrimary,
+            focusEpoch = epoch,
+            inSystemGestureBand = inSystemGestureBand,
+        ),
     )
 
     private fun MouseDragScrollGesture.moveTo(y: Float, consumed: Boolean = false, epoch: Int = 0) =
@@ -169,6 +176,36 @@ class MouseDragScrollGestureTest {
         assertTrue(g.moveTo(y = -5f, epoch = 1).isEmpty())
         assertEquals(15f, g.moveTo(y = -20f, epoch = 1).scrolledBy(), 0f)
         assertEquals(1500f, g.release(velocityY = -1500f, epoch = 1).fling()!!, 0f)
+    }
+
+    // ---------- 边的系统手势带内起手：整段作废 ----------
+    @Test
+    fun `带内按下 拖动整段不滚`() {
+        val g = gesture()
+        g.press(y = 2000f, inSystemGestureBand = true)
+        assertTrue("从边上起手的拖动归系统，应用一帧都不许滚", g.moveTo(y = 1800f).isEmpty())
+        assertTrue(g.moveTo(y = 1500f).isEmpty())
+    }
+
+    @Test
+    fun `带内按下 抬手不给惯性`() {
+        val g = gesture()
+        g.press(y = 2000f, inSystemGestureBand = true)
+        g.moveTo(y = 1800f)
+        assertTrue("作废的一段不得在松手后补跑", g.release(velocityY = -1500f).fling() == null)
+    }
+
+    @Test
+    fun `带内按下作废之后 从中间按下照旧滚`() {
+        val g = gesture()
+        g.press(y = 2000f, inSystemGestureBand = true)
+        g.moveTo(y = 1800f)
+        g.release(velocityY = -1500f)
+        // 重新从中间按下才算新的一段：斜率与增量都从这一次按下重新算
+        g.press(y = 1200f)
+        assertTrue(g.moveTo(y = 1195f).isEmpty())
+        // 越过斜率那一次只交从上一位置起算的增量（15px），不补斜率吃掉的 5px
+        assertEquals(15f, g.moveTo(y = 1180f).scrolledBy(), 0f)
     }
 
     // ---------- 下一次按下从头开始 ----------
