@@ -141,6 +141,11 @@ class FakeKomgaApi(
         return ("page-$bookId-$pageNumber").toByteArray()
     }
 
+    override fun pageHeadBytes(bookId: String, pageNumber: Int, maxBytes: Int): ByteArray {
+        failIfNeeded()
+        return pageBytes(bookId, pageNumber).copyOf(minOf(maxBytes, "page-$bookId-$pageNumber".length))
+    }
+
     override fun readProgress(bookId: String): KomgaReadProgress? {
         failIfNeeded()
         return serverProgress[bookId]

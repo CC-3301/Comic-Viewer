@@ -469,6 +469,9 @@ class ReaderPreludeTest {
     private class SchedulerBoundHandle(override val id: String, override val pageCount: Int) : BookHandle {
         override suspend fun loadPage(index: Int): PageData =
             throw UnsupportedOperationException("本组用例不取页字节（解码由注入的替身完成）")
+
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray =
+            throw UnsupportedOperationException("本组用例不取页字节（解码由注入的替身完成）")
     }
 
     private fun schedulerBoundSource(pageCount: Int = 3): Source = SchedulerBoundSource(source(), pageCount)

@@ -173,6 +173,14 @@ interface KomgaApi : AutoCloseable {
     fun pageBytes(bookId: String, pageNumber: Int): ByteArray
 
     /**
+     * 只取某一页**开头** [maxBytes] 字节（读图头用）。
+     *
+     * 走 HTTP Range；服务器不按 Range 回（忽略区间头、整页 200）时也只读响应的前 [maxBytes] 字节就断开，
+     * 因此两种情况下都不会等整页字节到齐。
+     */
+    fun pageHeadBytes(bookId: String, pageNumber: Int, maxBytes: Int): ByteArray
+
+    /**
      * 服务器上的阅读进度；从未读过返回 null（双向同步的「拉取」方向）。
      * 实现走书详情接口（Komga 对 read-progress 只有 PATCH/DELETE，没有 GET）。
      */
@@ -259,6 +267,9 @@ class ClassifyingKomgaApi(
 
     override fun pageBytes(bookId: String, pageNumber: Int): ByteArray =
         classify("第 " + pageNumber + " 页") { delegate.pageBytes(bookId, pageNumber) }
+
+    override fun pageHeadBytes(bookId: String, pageNumber: Int, maxBytes: Int): ByteArray =
+        classify("第 " + pageNumber + " 页的页头") { delegate.pageHeadBytes(bookId, pageNumber, maxBytes) }
 
     override fun readProgress(bookId: String): KomgaReadProgress? =
         classify("书 " + bookId + " 的服务器进度") { delegate.readProgress(bookId) }

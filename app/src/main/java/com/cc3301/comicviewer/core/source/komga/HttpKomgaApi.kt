@@ -147,6 +147,45 @@ class HttpKomgaApi(
             }
         }
 
+    /**
+     * 页头的 Range 读：只取开头 [maxBytes] 字节。
+     *
+     * 服务器按 Range 回 206 时响应体本来就只有那一段；不认 Range 时回整页 200 —— 这里**只从前
+     * [maxBytes] 字节就读完断开**，同样不等整页字节到齐（少一个对服务器能力的假设）。
+     *
+     * 空体算读错误、抛 [KomgaException]（与 [pageBytes] 同一口径）：不能吞成空数组。
+     */
+    override fun pageHeadBytes(bookId: String, pageNumber: Int, maxBytes: Int): ByteArray =
+        withRetry("第 " + pageNumber + " 页的页头") {
+            val path = "/api/v1/books/" + encode(bookId) + "/pages/" + pageNumber
+            val request = baseRequest(path)
+                .get()
+                .header("Range", "bytes=0-" + (maxBytes - 1))
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw httpFailure(response.code, path)
+                // 执行过的响应体恒非 null（拦截器给每条路径都填了 body：正常路径 openResponseBody、
+                // 101 走 EMPTY_RESPONSE）；空响应是 0 字节的体，落到下面的空体判据
+                val stream = response.body!!.byteStream()
+                // 不用 InputStream.readNBytes（API 33，minSdk 26）：读到读满或流结束为止
+                val buffer = ByteArray(maxBytes)
+                var filled = 0
+                while (filled < maxBytes) {
+                    val read = stream.read(buffer, filled, maxBytes - filled)
+                    if (read == -1) break
+                    filled += read
+                }
+                if (filled == 0) {
+                    throw KomgaException(
+                        KomgaFailureKind.OTHER,
+                        "服务器返回了空页面：" + config.displayName + path,
+                        null,
+                    )
+                }
+                if (filled == maxBytes) buffer else buffer.copyOf(filled)
+            }
+        }
+
     override fun readProgress(bookId: String): KomgaReadProgress? = withRetry("服务器进度") {
         // Komga 没有 GET read-progress 端点（该路径只接受 PATCH/DELETE）：进度随书详情返回
         val path = "/api/v1/books/" + encode(bookId)

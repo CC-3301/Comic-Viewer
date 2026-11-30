@@ -230,6 +230,27 @@ abstract class SourceBehaviorContract {
     }
 
     @Test
+    fun `页头读只取开头一段且与整页开头逐字一致`() = runTest {
+        val source = newSource(tempRoot())
+        val book = source.openBook(rootEntry(source, "series-a").id)
+        val whole = book.loadPage(0).bytes
+        // 页长以内按请求量给；超过页长按页长截短
+        assertEquals("img-", String(book.loadPageHead(0, 4)))
+        assertEquals(whole.size, book.loadPageHead(0, whole.size * 8).size)
+        assertEquals(String(whole), String(book.loadPageHead(0, whole.size)))
+    }
+
+    @Test
+    fun `压缩包内页也能只读开头一段`() = runTest {
+        val source = newSource(tempRoot())
+        val a = source.listEntries(cbzContainer(source), SortMode.NAME).first { it.name == "a.cbz" }
+        val handle = source.openBook(a.id)
+        val whole = handle.loadPage(1).bytes
+        assertEquals(String(whole.copyOf(2)), String(handle.loadPageHead(1, 2)))
+        assertEquals(String(whole), String(handle.loadPageHead(1, whole.size)))
+    }
+
+    @Test
     fun `取页越界抛 IndexOutOfBounds`() = runTest {
         val source = newSource(tempRoot())
         val book = source.openBook(rootEntry(source, "series-a").id)

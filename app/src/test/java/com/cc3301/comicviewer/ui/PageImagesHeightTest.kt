@@ -43,6 +43,9 @@ class PageImagesHeightTest {
         override val pageCount: Int = 1
         var loads = 0
 
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray =
+            pageHeadOfPage(loadPage(index).bytes, maxBytes)
+
         override suspend fun loadPage(index: Int): PageData {
             loads++
             return PageData(bytes, "image/png")
