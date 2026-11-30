@@ -44,6 +44,27 @@ class ZipArchive(private val source: RandomAccessBytes) : Closeable {
         }
     }
 
+    /**
+     * 解出条目前 [maxBytes] 字节（读图头用）：只读压缩数据开头一段、只解到够用为止，
+     * 不等整条解完。
+     *
+     * 压缩输入按「产出上限 + 一小段余量」截取：deflate 在不可压数据上输入约等于输出，
+     * 余量盖住存储块头（每 64KB 5 字节）。
+     */
+    fun readPrefix(entry: ZipEntry, maxBytes: Int): ByteArray {
+        if (maxBytes <= 0 || entry.size == 0L) return ByteArray(0)
+        val nameLen = u16(entry.localHeaderOffset + 26)
+        val extraLen = u16(entry.localHeaderOffset + 28)
+        val dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen
+        val want = minOf(entry.compressedSize, maxBytes.toLong() + HEAD_SLACK_BYTES).toInt()
+        val raw = source.read(dataOffset, want)
+        return when (entry.method) {
+            0 -> raw.copyOf(minOf(raw.size, maxBytes))
+            8 -> inflate(raw, minOf(entry.size, maxBytes.toLong()))
+            else -> throw IllegalStateException("不支持的压缩方式：${entry.method}")
+        }
+    }
+
     private fun parseCentralDirectory(): List<ZipEntry> {
         val eocd = findEocd() ?: throw IllegalStateException("不是有效的 ZIP（缺少中央目录结束记录）")
         val count = u16(eocd + 10)
@@ -109,6 +130,9 @@ class ZipArchive(private val source: RandomAccessBytes) : Closeable {
         const val EOCD_SIGNATURE = 0x06054b50L
         const val CENTRAL_SIGNATURE = 0x02014b50L
         const val EOCD_SIZE = 22
+
+        /** 读开头一段时多取的压缩输入：盖住 deflate 存储块头（见 [readPrefix]） */
+        const val HEAD_SLACK_BYTES = 64L
         const val MAX_COMMENT = 65535
     }
 }

@@ -416,6 +416,31 @@ ${ids.joinToString(",") { """{"id":"$it","seriesId":"$seriesId","name":"Raw $it"
     }
 
     @Test
+    fun `页头读走 Range 只取开头一段`() {
+        val full = ByteArray(8192) { (it % 251).toByte() }
+        server.enqueue(MockResponse().setResponseCode(206).setBody(Buffer().write(full.copyOf(1024))))
+
+        val head = HttpKomgaApi(config()).pageHeadBytes("b1", 3, 1024)
+
+        val request = server.takeRequest()
+        assertEquals("/api/v1/books/b1/pages/3", request.path)
+        assertEquals("区间头要带上前 N 字节", "bytes=0-1023", request.getHeader("Range"))
+        assertEquals(String(full.copyOf(1024), Charsets.ISO_8859_1), String(head, Charsets.ISO_8859_1))
+    }
+
+    @Test
+    fun `服务器不认 Range 时也只读到开头一段就断开`() {
+        // 200 + 整页：这条路径不能等整页字节到齐，只读前 maxBytes 就关掉响应
+        val full = ByteArray(8192) { (it % 251).toByte() }
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(full)))
+
+        val head = HttpKomgaApi(config()).pageHeadBytes("b1", 1, 64)
+
+        assertEquals(64, head.size)
+        assertEquals(String(full.copyOf(64), Charsets.ISO_8859_1), String(head, Charsets.ISO_8859_1))
+    }
+
+    @Test
     fun `封面走第 1 页原图 404 与 204 视为没有封面 不报错`() {
         server.enqueue(MockResponse().setResponseCode(404))
         assertNull(HttpKomgaApi(config()).bookFirstPage("b1"))

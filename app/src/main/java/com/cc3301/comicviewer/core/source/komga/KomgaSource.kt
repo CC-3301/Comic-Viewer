@@ -344,6 +344,12 @@ class KomgaSource(
                     ?: throw IndexOutOfBoundsException("页码越界：$index / ${pages.size}")
                 return PageData(api.pageBytes(rawBookId, page.number), page.mediaType)
             }
+
+            override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray {
+                val page = pages.getOrNull(index)
+                    ?: throw IndexOutOfBoundsException("页码越界：$index / ${pages.size}")
+                return api.pageHeadBytes(rawBookId, page.number, maxBytes)
+            }
         }
     }
 

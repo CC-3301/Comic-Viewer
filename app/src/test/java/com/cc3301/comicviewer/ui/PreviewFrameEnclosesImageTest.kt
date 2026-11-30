@@ -65,6 +65,9 @@ class PreviewFrameEnclosesImageTest {
     ) : BookHandle {
         override val pageCount: Int = sizes.size
 
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray =
+            loadPage(index).bytes.take(maxBytes).toByteArray()
+
         override suspend fun loadPage(index: Int): PageData {
             val (w, h) = sizes[index]
             val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

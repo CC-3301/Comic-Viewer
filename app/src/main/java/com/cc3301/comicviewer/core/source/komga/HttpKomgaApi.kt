@@ -147,6 +147,26 @@ class HttpKomgaApi(
             }
         }
 
+    /**
+     * 页头的 Range 读：只取开头 [maxBytes] 字节。
+     *
+     * 服务器按 Range 回 206 时响应体本来就只有那一段；不认 Range 时回整页 200 —— 这里**只从前
+     * [maxBytes] 字节就读完断开**，同样不等整页字节到齐（少一个对服务器能力的假设）。
+     */
+    override fun pageHeadBytes(bookId: String, pageNumber: Int, maxBytes: Int): ByteArray =
+        withRetry("第 " + pageNumber + " 页的页头") {
+            val path = "/api/v1/books/" + encode(bookId) + "/pages/" + pageNumber
+            val request = baseRequest(path)
+                .get()
+                .header("Range", "bytes=0-" + (maxBytes - 1))
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw httpFailure(response.code, path)
+                val body = response.body ?: return@withRetry ByteArray(0)
+                body.byteStream().readNBytes(maxBytes)
+            }
+        }
+
     override fun readProgress(bookId: String): KomgaReadProgress? = withRetry("服务器进度") {
         // Komga 没有 GET read-progress 端点（该路径只接受 PATCH/DELETE）：进度随书详情返回
         val path = "/api/v1/books/" + encode(bookId)

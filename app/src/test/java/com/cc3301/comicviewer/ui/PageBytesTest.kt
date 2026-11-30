@@ -30,6 +30,9 @@ class PageBytesTest {
         /** 取过几次字节：命中磁盘缓存的那次应当不涨 */
         var loads = 0
 
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray =
+            loadPage(index).bytes.take(maxBytes).toByteArray()
+
         override suspend fun loadPage(index: Int): PageData {
             loads++
             return PageData(bytes, "image/jpeg")
@@ -42,6 +45,9 @@ class PageBytesTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var loads = 0
+
+        /** 页头读不在本用例的路径上：取数会挂，这里直接给空段 */
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray = ByteArray(0)
 
         override suspend fun loadPage(index: Int): PageData {
             loads++

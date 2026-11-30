@@ -48,6 +48,9 @@ class PagePreviewLoadTest {
         var loads = 0
         var failFirst = 0
 
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray =
+            loadPage(index).bytes.take(maxBytes).toByteArray()
+
         override suspend fun loadPage(index: Int): PageData {
             loads++
             if (loads <= failFirst) throw IllegalStateException("这一次取不到")

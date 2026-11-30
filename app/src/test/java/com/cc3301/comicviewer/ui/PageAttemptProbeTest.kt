@@ -42,6 +42,9 @@ class PageAttemptProbeTest {
         /** 取过几次字节：在飞合并用例据此断言「只向来源取一次」 */
         var loads = 0
 
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray =
+            loadPage(index).bytes.take(maxBytes).toByteArray()
+
         override suspend fun loadPage(index: Int): PageData {
             loads++
             return PageData(bytes, "image/jpeg")
@@ -55,6 +58,9 @@ class PageAttemptProbeTest {
         val release = CompletableDeferred<Unit>()
         var loads = 0
 
+        /** 页头读不在本用例的路径上：取数会挂，这里直接给空段 */
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray = ByteArray(0)
+
         override suspend fun loadPage(index: Int): PageData {
             loads++
             entered.complete(Unit)
@@ -66,6 +72,8 @@ class PageAttemptProbeTest {
     /** 取字节当场抛非取消异常的假书 */
     private class FailingHandle(override val id: String) : BookHandle {
         override val pageCount: Int = 1
+
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray = throw IOException("这次取不到")
 
         override suspend fun loadPage(index: Int): PageData = throw IOException("这次取不到")
     }

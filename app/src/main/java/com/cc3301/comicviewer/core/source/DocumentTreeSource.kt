@@ -694,6 +694,13 @@ class DocumentTreeSource(
                 }
                 return PageData(bytes, mimeTypeOf(page.name))
             }
+
+            override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray {
+                val page = pages.getOrNull(index)
+                    ?: throw IndexOutOfBoundsException("页码越界：$index / ${pages.size}")
+                // 只读开头一段：图片页按段读、包内页只解到够用为止，都不等整页字节
+                return readWithinDeadline("取第 " + (index + 1) + " 页页头", bookId) { page.head(maxBytes) }
+            }
         }
     }
 
@@ -988,12 +995,17 @@ class DocumentTreeSource(
         val fromArchive: Boolean
 
         fun bytes(): ByteArray
+
+        /** 只读开头 [maxBytes] 字节（读图头用）：图片页按段读，包内页只解到够用为止 */
+        fun head(maxBytes: Int): ByteArray
     }
 
     private class FilePageRef(private val node: FsNode) : PageRef {
         override val name: String get() = node.name
         override val fromArchive: Boolean get() = false
         override fun bytes(): ByteArray = node.readBytes()
+        override fun head(maxBytes: Int): ByteArray =
+            if (maxBytes <= 0) ByteArray(0) else node.openRandomAccess().use { it.read(0, maxBytes) }
     }
 
     private class ZipPageRef(private val node: FsNode, private val entry: ZipEntry) : PageRef {
@@ -1001,6 +1013,12 @@ class DocumentTreeSource(
         override val fromArchive: Boolean get() = true
         override fun bytes(): ByteArray =
             node.openRandomAccess().use { bytes -> ZipArchive(bytes).use { it.read(entry) } }
+        override fun head(maxBytes: Int): ByteArray =
+            if (maxBytes <= 0) {
+                ByteArray(0)
+            } else {
+                node.openRandomAccess().use { bytes -> ZipArchive(bytes).use { it.readPrefix(entry, maxBytes) } }
+            }
     }
 
     private companion object {

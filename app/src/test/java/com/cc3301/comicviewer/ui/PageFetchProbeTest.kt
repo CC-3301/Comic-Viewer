@@ -31,6 +31,7 @@ class PageFetchProbeTest {
     private class FakeHandle(private val bytes: ByteArray) : BookHandle {
         override val id = "page-probe-book"
         override val pageCount = 1
+        override suspend fun loadPageHead(index: Int, maxBytes: Int) = bytes.copyOf(minOf(maxBytes, bytes.size))
         override suspend fun loadPage(index: Int) = PageData(bytes, "image/jpeg")
     }
 
