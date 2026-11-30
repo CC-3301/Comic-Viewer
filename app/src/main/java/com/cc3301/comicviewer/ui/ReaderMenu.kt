@@ -1,6 +1,7 @@
 package com.cc3301.comicviewer.ui
 
 import androidx.compose.foundation.Canvas
+import com.cc3301.comicviewer.core.source.PerfTiming
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -142,7 +143,17 @@ fun ReaderMenu(
     // 菜单打开时用音量键/滚轮翻页：currentPage 变了滑块必须跟上，否则预览与滑块位置互相矛盾。
     // 以 currentPage 为 key：只在页面变化时同步；手势中不回写（key 未变时不触发，跨页拖动时由 !gestureActive 挡住），
     // 松手瞬间不主动回写——避免 onSeek 的 goTo 落地前把滑块闪回旧页。
-    LaunchedEffect(currentPage) { seekState.syncToPage(currentPage) }
+    LaunchedEffect(currentPage) {
+        seekState.syncToPage(currentPage)
+        PerfTiming.log {
+            "seekSync page=" + currentPage + " value=" + seekState.value + " target=" + seekState.previewTarget
+        }
+    }
+
+    // 预览条该以哪一页为中心，每变一次一行：跳页链路里它先变、跳页后落地值再变，正好对上「预览图跳两次」
+    LaunchedEffect(previewTarget) {
+        PerfTiming.log { "readerPreviewTarget page=" + previewTarget }
+    }
 
     // 标题的**实际行数**（短标题 1 行、超长最多 3 行、不省略号）：
     // 由 ReaderMenuTitle 的 onTextLayout 回传；行数只进「固定行合计」，因此标题变长 → 面板变高，预览条不变
@@ -238,7 +249,10 @@ fun ReaderMenu(
                 pageCount = pageCount,
                 panelInnerWidth = panelInnerWidth,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                onTapPage = { page -> onSeek(page) },
+                onTapPage = { page ->
+                    PerfTiming.log { "readerSeek src=previewCell page=" + page }
+                    onSeek(page)
+                },
             )
 
             // 跳页滑动条独占一行、在预览条下方：不遮挡任何缩略图、整宽可点。
@@ -639,7 +653,12 @@ internal fun SeekSlider(
                         // 与抬手同一收尾，否则页码会冻在拖动位置
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null) {
-                            if (rowWidth > 0f) seekState.onGestureCancelled()?.let(onSeek)
+                            if (rowWidth > 0f) {
+                                seekState.onGestureCancelled()?.let { page ->
+                                    PerfTiming.log { "readerSeek src=sliderCancel page=" + page }
+                                    onSeek(page)
+                                }
+                            }
                             break
                         }
                         change.consume()
@@ -650,7 +669,13 @@ internal fun SeekSlider(
                                 } else {
                                     seekState.onTapFraction(startX / rowWidth)
                                 }
-                                page?.let(onSeek)
+                                page?.let { target ->
+                                    PerfTiming.log {
+                                        "readerSeek src=" + (if (dragging) "sliderFinish" else "sliderTap") +
+                                            " page=" + target + " fraction=" + (startX / rowWidth)
+                                    }
+                                    onSeek(target)
+                                }
                             }
                             break
                         }
@@ -779,6 +804,7 @@ private fun PreviewStrip(
         var info = listState.layoutInfo
         if (info.visibleItemsInfo.none { it.index == target }) {
             listState.scrollToItem(target)
+            PerfTiming.log { "previewCenter target=" + target + " step=intoViewport" }
             info = listState.layoutInfo
         }
         // 手指正在拖预览条：跟随步已经做了，这里再补一次居中就是跟手指抢
@@ -792,7 +818,10 @@ private fun PreviewStrip(
             contentPaddingPx = framePadPx,
         )
         // 已经居中就什么都不做（重算因此对已居中状态幂等：不会再滚一次）
-        if (offset != 0 && item.offset != -offset) listState.scrollToItem(target, scrollOffset = offset)
+        if (offset != 0 && item.offset != -offset) {
+            listState.scrollToItem(target, scrollOffset = offset)
+            PerfTiming.log { "previewCenter target=" + target + " step=center" }
+        }
     }
     // 取到的缩略图（键含解码高度：换个预览条高就是另一张）：`mutableStateMapOf` 是可观察状态，值一变本格就重组
     val loadedThumbs = remember(handle, bookId) { mutableStateMapOf<PreviewThumbKey, ImageBitmap>() }

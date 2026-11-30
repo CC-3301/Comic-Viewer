@@ -20,7 +20,7 @@ import java.util.ArrayDeque
 internal object DiagnosticsLog {
 
     /** 环形缓冲容量（行）：够装下一次复现前后的上下文，又不会在长时间开启时涨内存 */
-    const val CAPACITY: Int = 5000
+    const val CAPACITY: Int = 20000
 
     /**
      * 应用内开关的**运行期值**：由持久化设置注入（启动时 `ServiceLocator.init` 读一次，切换时由

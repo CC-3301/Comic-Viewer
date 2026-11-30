@@ -111,6 +111,7 @@ import com.cc3301.comicviewer.core.view.PagePrefetchLedger
 import com.cc3301.comicviewer.core.view.ReaderFocusProbe
 import com.cc3301.comicviewer.core.view.ReaderPageFirstAppearance
 import com.cc3301.comicviewer.core.view.ReaderScrollAnchor
+import com.cc3301.comicviewer.core.view.ReaderViewportPosition
 import com.cc3301.comicviewer.ui.nav.NavTransitionTimeline
 import com.cc3301.comicviewer.ui.session.LocalOpenBookRequests
 import com.cc3301.comicviewer.ui.session.LocalSessionState
@@ -894,7 +895,7 @@ private fun ReaderSessionBody(
     // 回前台位置量测（行格式见 `ReaderFocusProbe` 的 KDoc）：锚点从下面这份记账里现读，焦点由再往下的窗口焦点监听翻译。
     // 单页模式不记位置锚点，那里因此也不产行。
     val focusProbe = remember { ReaderFocusProbe() }
-    val latestAnchor = remember { mutableStateOf<ReaderScrollAnchor?>(null) }
+    val latestPosition = remember { mutableStateOf<ReaderViewportPosition?>(null) }
 
     /**
      * 条漫位置记账：顶部可见页 + 该页内已滚过的百分比（换算唯一出处 [readerScrollAnchor]）。
@@ -913,12 +914,20 @@ private fun ReaderSessionBody(
             val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
             // 位置记顶部可见页；比例窗口的两颗锚是它自己与**当前页**（视口中线所在页，与菜单同一口径）。
             // 两者差一页是常态，因此分开算、一起记。
-            val anchor = first?.let { readerScrollAnchor(it.index, -it.offset, it.size) }
-            anchor?.let { it to host.currentPage() }
-        }.filterNotNull().collect { (anchor, currentPage) ->
-            sessionState.recordScrollAnchor(anchor, currentPage)
-            latestAnchor.value = anchor
-            focusProbe.onAnchorChanged(anchor)
+            first?.let {
+                Triple(
+                    ReaderViewportPosition(it.index, -it.offset, it.size),
+                    host.currentPage(),
+                    listState.isScrollInProgress,
+                )
+            }
+        }.filterNotNull().collect { (position, currentPage, scrolling) ->
+            sessionState.recordScrollAnchor(
+                readerScrollAnchor(position.page, position.offsetPx, position.pageHeightPx),
+                currentPage,
+            )
+            latestPosition.value = position
+            focusProbe.onPositionChanged(position, scrolling)
         }
     }
 
@@ -972,7 +981,7 @@ private fun ReaderSessionBody(
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
             if (hasFocus) clickGate.onWindowFocused()
             // 回前台位置量测只在条漫模式生效：单页没有位置锚点
-            if (mode == ReadingMode.WEBTOON) focusProbe.onWindowFocused(hasFocus, latestAnchor.value)
+            if (mode == ReadingMode.WEBTOON) focusProbe.onWindowFocused(hasFocus, latestPosition.value)
             // 条漫的所有滚动都在失焦时冻结（单页模式与浏览页不变）。位置在失焦这一刻同步取；
             // 取消必须以 UNDISPATCHED 起：`AndroidUiDispatcher` 只把协程体排队、下一调度才跑，
             // 等它的话旧惯性与定位动画会再推进一帧。
@@ -991,6 +1000,13 @@ private fun ReaderSessionBody(
     }
 
     val currentPage by remember(host) { derivedStateOf { host.currentPage() } }
+
+    // 当前页每变一次一行：与 seek 行对齐，就能看出跳页之后是谁又把页改回去了
+    LaunchedEffect(host) {
+        snapshotFlow { currentPage }.collect { page ->
+            PerfTiming.log { "readerCurrentPage page=" + page }
+        }
+    }
 
     // 本次打开里第一次真的画出图的页：页图淡入只给它（回看 / 重进直接上屏）。
     // 记录按书重建：换书 = 新的一次打开。
@@ -1495,7 +1511,13 @@ private fun ReaderSessionBody(
                 pageCount = handle.pageCount,
                 handle = handle,
                 bookId = bookId,
-                onSeek = { target -> scope.launch { host.goTo(target) } },
+                onSeek = { target ->
+                    PerfTiming.log { "readerSeek phase=accept target=" + target + " current=" + currentPage }
+                    scope.launch {
+                        host.goTo(target)
+                        PerfTiming.log { "readerSeek phase=landed target=" + target + " current=" + currentPage }
+                    }
+                },
                 onPrevBook = {
                     scope.launch {
                         val prev = neighborId(prev = true)
