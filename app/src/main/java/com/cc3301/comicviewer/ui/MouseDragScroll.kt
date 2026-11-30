@@ -87,7 +87,6 @@ internal fun Modifier.mouseDragScroll(
         hostView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         onDispose { hostView.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
     }
-    // 边的系统手势禁区（px）：每边取系统手势区与系统栏在该边上的较大值。
     // 用可更新的状态揣着，系统栏收放不重启输入协程（在飞的那段拖动与惯性不受影响）
     val gestureBands = rememberUpdatedState(systemGestureBands(LocalDensity.current))
     // 按下点是节点本地坐标，禁区从窗口边量起：记住本节点在窗口里的位置
@@ -203,10 +202,7 @@ private suspend fun flingBy(
     }
 }
 
-/**
- * 边的系统手势禁区（px）：每边取 `WindowInsets.systemGestures` 与 `WindowInsets.systemBars`
- * 在该边上的较大值（spec §底边系统手势带）。三键导航下手势区为 0，底边靠系统栏兜住。
- */
+/** 本窗口的四边禁区；取法与判据见 [SystemGestureBands] */
 @Composable
 private fun systemGestureBands(density: Density): SystemGestureBands =
     WindowInsets.systemGestures.toBands(density).union(WindowInsets.systemBars.toBands(density))
