@@ -152,6 +152,8 @@ class HttpKomgaApi(
      *
      * 服务器按 Range 回 206 时响应体本来就只有那一段；不认 Range 时回整页 200 —— 这里**只从前
      * [maxBytes] 字节就读完断开**，同样不等整页字节到齐（少一个对服务器能力的假设）。
+     *
+     * 空体算读错误、抛 [KomgaException]（与 [pageBytes] 同一口径）：不能吞成空数组。
      */
     override fun pageHeadBytes(bookId: String, pageNumber: Int, maxBytes: Int): ByteArray =
         withRetry("第 " + pageNumber + " 页的页头") {
@@ -162,13 +164,17 @@ class HttpKomgaApi(
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw httpFailure(response.code, path)
-                val body = response.body
-                    ?: throw KomgaException(
+                // 执行过的响应体恒非 null（拦截器给每条路径都填了 body：正常路径 openResponseBody、
+                // 101 走 EMPTY_RESPONSE）；空响应是 0 字节的体，落到下面的空体判据
+                val bytes = response.body!!.byteStream().readNBytes(maxBytes)
+                if (bytes.isEmpty()) {
+                    throw KomgaException(
                         KomgaFailureKind.OTHER,
-                        "服务器返回了空响应体：" + config.displayName + path,
+                        "服务器返回了空页面：" + config.displayName + path,
                         null,
                     )
-                body.byteStream().readNBytes(maxBytes)
+                }
+                bytes
             }
         }
 

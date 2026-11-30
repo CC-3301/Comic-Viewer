@@ -441,6 +441,16 @@ ${ids.joinToString(",") { """{"id":"$it","seriesId":"$seriesId","name":"Raw $it"
     }
 
     @Test
+    fun `页头读返回空体时报错 而不是给出空字节`() {
+        server.enqueue(MockResponse().setResponseCode(200))
+
+        val thrown = assertThrows(KomgaException::class.java) {
+            HttpKomgaApi(config()).pageHeadBytes("b1", 1, 1024)
+        }
+        assertTrue(thrown.message!!.contains("空页面"))
+    }
+
+    @Test
     fun `封面走第 1 页原图 404 与 204 视为没有封面 不报错`() {
         server.enqueue(MockResponse().setResponseCode(404))
         assertNull(HttpKomgaApi(config()).bookFirstPage("b1"))
