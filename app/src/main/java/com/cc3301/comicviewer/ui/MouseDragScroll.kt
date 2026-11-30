@@ -6,10 +6,17 @@ import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -17,10 +24,17 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import com.cc3301.comicviewer.core.input.MouseDragEffect
 import com.cc3301.comicviewer.core.input.MouseDragInput
 import com.cc3301.comicviewer.core.input.MouseDragScrollGesture
+import com.cc3301.comicviewer.core.input.SystemGestureBands
+import com.cc3301.comicviewer.core.input.inSystemGestureBands
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -44,11 +58,22 @@ import kotlinx.coroutines.launch
  * - 窗口失焦即作废：失焦一次，焦点代号加一；拖动段与惯性在**要落地的那一刻**比一次代号，
  *   不等即整段作废——不靠取消输入协程、也不等界面重组，因此后到的指针事件同样滚不动，
  *   回到前台不补跑、画面停在失焦那一刻。
+ * - 从边上起手的拖动整段作废：按下点（换算到窗口坐标后）落在任一条边的系统手势禁区内即不滚、
+ *   也不给惯性——这种拖动会被系统接走，而应用收到的那串事件与「用户真想滚」时完全一样，
+ *   没有取消信号可依赖，只能按起手位置划禁区。
  *
  * @param state 该容器自己的滚动状态（`LazyListState` / `LazyGridState` 都是 [ScrollableState]）；
  *   滚动量与内建滚动同口径（正 = 向后滚）。
  */
-internal fun Modifier.mouseDragScroll(state: ScrollableState): Modifier = composed {
+internal fun Modifier.mouseDragScroll(
+    state: ScrollableState,
+    /**
+     * 每真的落地一份拖动增量报一次：条漫据此解除跳页钉住（见 `core/touch/WebtoonJumpPin`）。
+     * 带内起手的段整段作废、一帧都不滚，因此不报。读的是最新一次组合给的那一份。
+     */
+    onUserScroll: () -> Unit = {},
+): Modifier = composed {
+    val scrollNotify = rememberUpdatedState(onUserScroll)
     val hostView = LocalView.current
     // 窗口焦点代号：每次失焦加一。判据在「这一条输入要不要落地」上（见 [MouseDragScrollGesture]），
     // 所以这里要的是一个随时可读的普通计数：它不是快照状态，读它不引起重组，也不受重组时机影响。
@@ -60,6 +85,11 @@ internal fun Modifier.mouseDragScroll(state: ScrollableState): Modifier = compos
         hostView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         onDispose { hostView.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
     }
+    // 边的系统手势禁区（px）：每边取系统手势区与系统栏在该边上的较大值。
+    // 用可更新的状态揣着，系统栏收放不重启输入协程（在飞的那段拖动与惯性不受影响）
+    val gestureBands = rememberUpdatedState(systemGestureBands(LocalDensity.current))
+    // 按下点是节点本地坐标，禁区从窗口边量起：记住本节点在窗口里的位置
+    val windowOrigin = remember { mutableStateOf(Offset.Zero) }
     pointerInput(state) {
         val gesture = MouseDragScrollGesture(touchSlopPx = viewConfiguration.touchSlop)
         val tracker = VelocityTracker()
@@ -80,6 +110,13 @@ internal fun Modifier.mouseDragScroll(state: ScrollableState): Modifier = compos
                                 !currentEvent.buttons.isSecondaryPressed &&
                                 !currentEvent.buttons.isTertiaryPressed,
                             focusEpoch = downFocusEpoch,
+                            inSystemGestureBand = inSystemGestureBands(
+                                x = down.position.x + windowOrigin.value.x,
+                                y = down.position.y + windowOrigin.value.y,
+                                windowWidthPx = hostView.rootView.width.toFloat(),
+                                windowHeightPx = hostView.rootView.height.toFloat(),
+                                bands = gestureBands.value,
+                            ),
                         ),
                     )
                     tracker.resetTracking()
@@ -109,6 +146,8 @@ internal fun Modifier.mouseDragScroll(state: ScrollableState): Modifier = compos
                             when (effect) {
                                 is MouseDragEffect.ScrollBy -> if (effect.deltaPx != 0f) {
                                     state.dispatchRawDelta(effect.deltaPx)
+                                    // 真的滚起来了才算用户自己产生了一次滚动
+                                    scrollNotify.value()
                                     takenOver = true
                                 }
 
@@ -139,6 +178,7 @@ internal fun Modifier.mouseDragScroll(state: ScrollableState): Modifier = compos
             }
         }
     }
+        .onGloballyPositioned { windowOrigin.value = it.boundsInWindow().topLeft }
 }
 
 /**
@@ -160,3 +200,19 @@ private suspend fun flingBy(
         if (mayLand()) state.dispatchRawDelta(delta)
     }
 }
+
+/**
+ * 边的系统手势禁区（px）：每边取 `WindowInsets.systemGestures` 与 `WindowInsets.systemBars`
+ * 在该边上的较大值（spec §底边系统手势带）。三键导航下手势区为 0，底边靠系统栏兜住。
+ */
+@Composable
+private fun systemGestureBands(density: Density): SystemGestureBands =
+    WindowInsets.systemGestures.toBands(density).union(WindowInsets.systemBars.toBands(density))
+
+private fun WindowInsets.toBands(density: Density): SystemGestureBands = SystemGestureBands(
+    top = getTop(density).toFloat(),
+    bottom = getBottom(density).toFloat(),
+    // 左右是屏幕的物理边，与界面语言方向无关
+    left = getLeft(density, LayoutDirection.Ltr).toFloat(),
+    right = getRight(density, LayoutDirection.Ltr).toFloat(),
+)

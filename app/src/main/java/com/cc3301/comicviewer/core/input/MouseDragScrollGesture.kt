@@ -24,6 +24,9 @@ import kotlin.math.abs
  * - **跨过窗口失焦的段整段作废**：每一条输入都带「当前焦点代号」，与按下时的代号不等即整段作废
  *   （见 [MouseDragInput.Down.focusEpoch]）。判据落在**这一条输入要不要落地**上，因此不需要
  *   指针取消事件、也不需要界面先重组——失焦后剩下的拖动与松手惯性都不再产生滚动。
+ * - **从边的系统手势带内起手的拖动整段作废**：按下点在带内时不进入拖动、也不给惯性
+ *   （[MouseDragInput.Down.inSystemGestureBand]）——这种拖动会被系统接走，而应用收到的那串事件与
+ *   「用户真想滚」时完全一样，没有取消信号可依赖。判定只看按下点，与之后拖到哪里无关。
  * - **只看纵向累计位移**（与内建滚动、下拉更新同一口径：斜率卡在主轴，不做横纵主次判定），
  *   因此纯横向拖动（放大后的平移）不会被本手势抢走。
  *
@@ -57,6 +60,8 @@ class MouseDragScrollGesture(private val touchSlopPx: Float) {
             fromMousePrimary = input.fromMousePrimary
             scrolling = false
             downFocusEpoch = input.focusEpoch
+            // 按下点在边的系统手势带内：这一段整段作废（不滚、不给惯性），重新按下才算新的一段
+            if (input.inSystemGestureBand) reset()
             emptyList()
         }
         is MouseDragInput.Drag ->
@@ -119,7 +124,13 @@ sealed interface MouseDragInput {
      * [y] 为容器本地纵坐标，只用差值。
      * [focusEpoch] = 按下那一刻的窗口焦点代号，本段之后每一条输入都要带同一个值，不等即整段作废。
      */
-    data class Down(val y: Float, val fromMousePrimary: Boolean, val focusEpoch: Int) : MouseDragInput
+    data class Down(
+        val y: Float,
+        val fromMousePrimary: Boolean,
+        val focusEpoch: Int,
+        /** 按下点落在边的系统手势带内（见 [inSystemGestureBands]）：本段整段作废，不滚也不给惯性 */
+        val inSystemGestureBand: Boolean,
+    ) : MouseDragInput
 
     /**
      * 指针移动。[consumed] = 本次增量已被外层手势（下拉更新）消费——本状态机据此整段让位。
