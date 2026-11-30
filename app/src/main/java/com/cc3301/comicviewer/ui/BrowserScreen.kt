@@ -798,7 +798,8 @@ fun BrowserScreen(
                             // 这段由 mouseDragScroll 补上；触摸仍走内建滚动
                             modifier = Modifier
                                 .fillMaxSize()
-                                .mouseDragScroll(listState),
+                                // 浏览页不判跳页暂停，没有要报的落地增量
+                                .mouseDragScroll(listState) {},
                         ) {
                             // 截断提示：当第一行，随列表滚动（它是 Lazy 项，算在滑条分母里）
                             pager.truncationNotice?.let { notice ->
@@ -962,7 +963,8 @@ private fun BrowserGrid(
             // 鼠标左键按住拖动 = 上下滑动：与列表档同一份修饰符（网格档同样被内建 scrollable 拒绝）
             modifier = Modifier
                 .fillMaxSize()
-                .mouseDragScroll(state),
+                // 同上：浏览页没有跳页暂停要解除
+                .mouseDragScroll(state) {},
             // 横竖分量各一份常量：水平 20dp（滑条留白）、纵向 12dp（由模块的 [browseTopContentPadding] 一处给出）
             contentPadding = PaddingValues(
                 start = GRID_CONTENT_PADDING_HORIZONTAL,

@@ -68,10 +68,12 @@ import kotlinx.coroutines.launch
 internal fun Modifier.mouseDragScroll(
     state: ScrollableState,
     /**
-     * 每真的落地一份拖动增量报一次：条漫据此解除跳页钉住（见 `core/touch/WebtoonJumpPin`）。
-     * 带内起手的段整段作废、一帧都不滚，因此不报。读的是最新一次组合给的那一份。
+     * 每真的落地一份拖动增量报一次（容器吃下的增量非零）：条漫据此解除跳页钉住
+     * （见 `core/touch/WebtoonJumpPin`）。带内起手的段整段作废、一帧都不滚，滚到头的增量
+     * 容器一点都不吃，两种都不报。读的是最新一次组合给的那一份。
+     * 必填：不关心滚动的地方给空 lambda，不靠省参数静默失效。
      */
-    onUserScroll: () -> Unit = {},
+    onUserScroll: () -> Unit,
 ): Modifier = composed {
     val scrollNotify = rememberUpdatedState(onUserScroll)
     val hostView = LocalView.current
@@ -85,7 +87,6 @@ internal fun Modifier.mouseDragScroll(
         hostView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
         onDispose { hostView.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
     }
-    // 边的系统手势禁区（px）：每边取系统手势区与系统栏在该边上的较大值。
     // 用可更新的状态揣着，系统栏收放不重启输入协程（在飞的那段拖动与惯性不受影响）
     val gestureBands = rememberUpdatedState(systemGestureBands(LocalDensity.current))
     // 按下点是节点本地坐标，禁区从窗口边量起：记住本节点在窗口里的位置
@@ -110,7 +111,7 @@ internal fun Modifier.mouseDragScroll(
                                 !currentEvent.buttons.isSecondaryPressed &&
                                 !currentEvent.buttons.isTertiaryPressed,
                             focusEpoch = downFocusEpoch,
-                            inSystemGestureBand = inSystemGestureBands(
+                            systemOwnsGesture = inSystemGestureBands(
                                 x = down.position.x + windowOrigin.value.x,
                                 y = down.position.y + windowOrigin.value.y,
                                 windowWidthPx = hostView.rootView.width.toFloat(),
@@ -145,9 +146,9 @@ internal fun Modifier.mouseDragScroll(
                             // 将来 handle 若在 Drag 上也给出别的效果，编译器会在这里报错（不再只写在注释里）
                             when (effect) {
                                 is MouseDragEffect.ScrollBy -> if (effect.deltaPx != 0f) {
-                                    state.dispatchRawDelta(effect.deltaPx)
-                                    // 真的滚起来了才算用户自己产生了一次滚动
-                                    scrollNotify.value()
+                                    val landedPx = state.dispatchRawDelta(effect.deltaPx)
+                                    // 容器真的吃下了增量才算用户滚了：滚到头时增量被吃掉 0，列表一帧没动
+                                    if (landedPx != 0f) scrollNotify.value()
                                     takenOver = true
                                 }
 
@@ -201,10 +202,7 @@ private suspend fun flingBy(
     }
 }
 
-/**
- * 边的系统手势禁区（px）：每边取 `WindowInsets.systemGestures` 与 `WindowInsets.systemBars`
- * 在该边上的较大值（spec §底边系统手势带）。三键导航下手势区为 0，底边靠系统栏兜住。
- */
+/** 本窗口的四边禁区；取法与判据见 [SystemGestureBands] */
 @Composable
 private fun systemGestureBands(density: Density): SystemGestureBands =
     WindowInsets.systemGestures.toBands(density).union(WindowInsets.systemBars.toBands(density))

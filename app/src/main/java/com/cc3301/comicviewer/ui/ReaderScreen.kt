@@ -100,6 +100,7 @@ import com.cc3301.comicviewer.core.source.isNotABook
 import com.cc3301.comicviewer.core.touch.TapIntent
 import com.cc3301.comicviewer.core.touch.VisiblePage
 import com.cc3301.comicviewer.core.touch.WebtoonJumpPin
+import com.cc3301.comicviewer.core.touch.WebtoonScrollPosition
 import com.cc3301.comicviewer.core.touch.pagedNextTarget
 import com.cc3301.comicviewer.core.touch.pagedPrevTarget
 import com.cc3301.comicviewer.core.touch.tapIntentAt
@@ -223,23 +224,20 @@ private class WebtoonHost(
         // 触摸区左区：目标跟音量键同一套**页位**口径（[webtoonTapTarget]），基准是视口中线所在的页。
         // 书首（滚不动）= null → 跨书两段式确认（既有语义）。
         val target = tapTarget(forward = false) ?: return false
-        jumpPin.pin(target)
-        state.animateScrollToItem(target)
+        goToPinned(target, animate = true)
         return true
     }
 
     override suspend fun goNext(): Boolean {
         // 触摸区右区：同上，基准是页位；书末（滚不动）= null → 跨书两段式确认
         val target = tapTarget(forward = true) ?: return false
-        jumpPin.pin(target)
-        state.animateScrollToItem(target)
+        goToPinned(target, animate = true)
         return true
     }
 
     override suspend fun goTo(index: Int) {
-        // 落地后页高被真实比例替换、列表重排都会把中线带到别的页上，因此先把目标页钉住
-        jumpPin.pin(index)
-        state.scrollToItem(index)
+        // 阅读菜单跳页：与触摸区翻页同一条落地路径，只是不带动画
+        goToPinned(index, animate = false)
     }
 
     /**
@@ -270,10 +268,22 @@ private class WebtoonHost(
 
     override suspend fun moveOnePage(forward: Boolean) {
         val target = volumeTarget(forward) ?: return
-        jumpPin.pin(target)
-        state.animateScrollToItem(target)
+        goToPinned(target, animate = true)
+    }
+
+    /**
+     * 跳页的唯一入口：先钉住目标页，再按 [animate] 落地（落点是目标页顶对齐视口顶端）。
+     * 钉住必须在落地之前：落地后页高被真实比例替换、列表重排都会把中线带到别的页上。
+     */
+    private suspend fun goToPinned(index: Int, animate: Boolean) {
+        jumpPin.pin(index)
+        if (animate) state.animateScrollToItem(index) else state.scrollToItem(index)
     }
 }
+
+/** 列表此刻的滚动位置：判「用户真的滚了」的位置基准（见 [WebtoonJumpPin]） */
+private fun LazyListState.scrollPosition(): WebtoonScrollPosition =
+    WebtoonScrollPosition(index = firstVisibleItemIndex, offsetPx = firstVisibleItemScrollOffset)
 
 /**
  * 单页跳页动画期间的「在飞目标页」：动画期间报目标页（`animateScrollToPage` 过半前
@@ -898,8 +908,9 @@ private fun ReaderSessionBody(
     }
 
     /**
-     * 跳页落地后的目标页（spec 故事 30）：跳页之后「当前页」报这次跳页的目标页，直到用户自己滚动一次。
-     * 布局落定、页高替换、列表重排造成的位移不经过下面那三处输入口，因此不解除。
+     * 跳页落地后的目标页（spec 故事 30）：跳页之后「当前页」报这次跳页的目标页，
+     * 直到用户真的滚动了（拖动或滚轮产生了非零位移）。布局落定、页高替换、列表重排造成的位移
+     * 不经过下面那两处输入口，因此不解除；点击翻页与音量键翻页是新的跳页，按新目标页继续钉住。
      */
     val jumpPin = remember { WebtoonJumpPin() }
 
@@ -910,12 +921,17 @@ private fun ReaderSessionBody(
         }
     }
 
-    // 用户自己产生的一次滚动之一：在列表上的触摸拖动（列表自己的拖动交互）。
-    // 单页模式没有中线判据，不接这条。
-    LaunchedEffect(mode, listState) {
+    // 用户真的滚动了才解除跳页暂停（spec 故事 30）。
+    // 拖动起手与滚轮事件只记下此刻列表的位置；列表位置真的离开它才解除——起手后一帧都没滚
+    // （拖到头、从边上起手）不解除。布局落定、页高替换、列表重排也会动位置，但它们不经过这两处输入口。
+    // 单页模式没有中线判据，不接这两条。
+    LaunchedEffect(mode, listState, jumpPin) {
         if (mode != ReadingMode.WEBTOON) return@LaunchedEffect
+        launch {
+            snapshotFlow { listState.scrollPosition() }.collect { jumpPin.onScrollPosition(it) }
+        }
         listState.interactionSource.interactions.collect { interaction ->
-            if (interaction is DragInteraction.Start) jumpPin.release()
+            if (interaction is DragInteraction.Start) jumpPin.onUserInput(listState.scrollPosition())
         }
     }
 
@@ -1443,16 +1459,19 @@ private fun ReaderSessionBody(
                 // 条漫：黑底、全宽、垂直连续滚动
                 // 鼠标左键按住拖动 = 上下滑动：内建 scrollable 拒绝鼠标源拖动，这段由 mouseDragScroll 补上
                 // （单页模式不加：单页不做纵向拖动翻页，保持「滚轮/音量键翻页」的语义）
-                // 两条输入口各报一次「用户自己产生的滚动」：鼠标拖动每落地一份增量报（带内起手的段不滚也不报），
-                // 滚轮不走列表的拖动交互，单独读指针事件类型。两者都只读、不消费，列表自身照旧滚。
+                // 两处输入口各报一次「用户发起了滚动」：鼠标拖动每真的落地一份增量报（带内起手的段不滚也不报），
+                // 滚轮不走列表的拖动交互，单独读指针事件类型、只记下当时的位置（到头没动的交给上面的位置比对）。
+                // 两者都只读、不消费，列表自身照旧滚。
                 ReadingMode.WEBTOON -> LazyColumn(
                     modifier = gestureModifier
                         .mouseDragScroll(listState) { jumpPin.release() }
-                        .pointerInput(jumpPin) {
+                        .pointerInput(jumpPin, listState) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (event.type == PointerEventType.Scroll) jumpPin.release()
+                                    if (event.type == PointerEventType.Scroll) {
+                                        jumpPin.onUserInput(listState.scrollPosition())
+                                    }
                                 }
                             }
                         },
