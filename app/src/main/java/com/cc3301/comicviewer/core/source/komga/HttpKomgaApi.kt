@@ -166,15 +166,23 @@ class HttpKomgaApi(
                 if (!response.isSuccessful) throw httpFailure(response.code, path)
                 // 执行过的响应体恒非 null（拦截器给每条路径都填了 body：正常路径 openResponseBody、
                 // 101 走 EMPTY_RESPONSE）；空响应是 0 字节的体，落到下面的空体判据
-                val bytes = response.body!!.byteStream().readNBytes(maxBytes)
-                if (bytes.isEmpty()) {
+                val stream = response.body!!.byteStream()
+                // 不用 InputStream.readNBytes（API 33，minSdk 26）：读到读满或流结束为止
+                val buffer = ByteArray(maxBytes)
+                var filled = 0
+                while (filled < maxBytes) {
+                    val read = stream.read(buffer, filled, maxBytes - filled)
+                    if (read == -1) break
+                    filled += read
+                }
+                if (filled == 0) {
                     throw KomgaException(
                         KomgaFailureKind.OTHER,
                         "服务器返回了空页面：" + config.displayName + path,
                         null,
                     )
                 }
-                bytes
+                if (filled == maxBytes) buffer else buffer.copyOf(filled)
             }
         }
 
