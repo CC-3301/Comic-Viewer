@@ -52,7 +52,7 @@ class ZipArchive(private val source: RandomAccessBytes) : Closeable {
      * 余量盖住存储块头（每 64KB 5 字节）。
      */
     fun readPrefix(entry: ZipEntry, maxBytes: Int): ByteArray {
-        if (maxBytes <= 0 || entry.size == 0L) return ByteArray(0)
+        if (entry.size == 0L) return ByteArray(0)
         val nameLen = u16(entry.localHeaderOffset + 26)
         val extraLen = u16(entry.localHeaderOffset + 28)
         val dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen

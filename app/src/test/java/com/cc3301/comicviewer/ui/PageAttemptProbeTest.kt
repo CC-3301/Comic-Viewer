@@ -43,7 +43,7 @@ class PageAttemptProbeTest {
         var loads = 0
 
         override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray =
-            loadPage(index).bytes.take(maxBytes).toByteArray()
+            pageHeadOfPage(loadPage(index).bytes, maxBytes)
 
         override suspend fun loadPage(index: Int): PageData {
             loads++

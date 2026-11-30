@@ -162,7 +162,12 @@ class HttpKomgaApi(
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw httpFailure(response.code, path)
-                val body = response.body ?: return@withRetry ByteArray(0)
+                val body = response.body
+                    ?: throw KomgaException(
+                        KomgaFailureKind.OTHER,
+                        "服务器返回了空响应体：" + config.displayName + path,
+                        null,
+                    )
                 body.byteStream().readNBytes(maxBytes)
             }
         }

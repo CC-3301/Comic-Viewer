@@ -32,7 +32,7 @@ class PageImagesTest {
 
     private class FakeBook(override val id: String, private val bytes: ByteArray) : BookHandle {
         override val pageCount: Int = 1
-        override suspend fun loadPageHead(index: Int, maxBytes: Int) = bytes.copyOf(minOf(maxBytes, bytes.size))
+        override suspend fun loadPageHead(index: Int, maxBytes: Int) = pageHeadOfPage(bytes, maxBytes)
         override suspend fun loadPage(index: Int) = PageData(bytes, "image/png")
     }
 

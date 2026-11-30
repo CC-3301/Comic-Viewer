@@ -1005,7 +1005,7 @@ class DocumentTreeSource(
         override val fromArchive: Boolean get() = false
         override fun bytes(): ByteArray = node.readBytes()
         override fun head(maxBytes: Int): ByteArray =
-            if (maxBytes <= 0) ByteArray(0) else node.openRandomAccess().use { it.read(0, maxBytes) }
+            node.openRandomAccess().use { it.read(0, maxBytes) }
     }
 
     private class ZipPageRef(private val node: FsNode, private val entry: ZipEntry) : PageRef {
@@ -1014,11 +1014,7 @@ class DocumentTreeSource(
         override fun bytes(): ByteArray =
             node.openRandomAccess().use { bytes -> ZipArchive(bytes).use { it.read(entry) } }
         override fun head(maxBytes: Int): ByteArray =
-            if (maxBytes <= 0) {
-                ByteArray(0)
-            } else {
-                node.openRandomAccess().use { bytes -> ZipArchive(bytes).use { it.readPrefix(entry, maxBytes) } }
-            }
+            node.openRandomAccess().use { bytes -> ZipArchive(bytes).use { it.readPrefix(entry, maxBytes) } }
     }
 
     private companion object {

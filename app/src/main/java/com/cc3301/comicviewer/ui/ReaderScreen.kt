@@ -120,7 +120,6 @@ import com.cc3301.comicviewer.ui.nav.NavTransitionTimeline
 import com.cc3301.comicviewer.ui.session.LocalOpenBookRequests
 import com.cc3301.comicviewer.ui.session.LocalSessionState
 import com.cc3301.comicviewer.core.view.pageDecodeWidthPx
-import com.cc3301.comicviewer.core.view.pagePlaceholderHeightDp
 import com.cc3301.comicviewer.core.view.readerScrollAnchor
 import com.cc3301.comicviewer.core.view.readerRestoreOffsetPx
 import com.cc3301.comicviewer.core.view.readerRestorePage
@@ -842,15 +841,28 @@ private fun ReaderSessionBody(
     val sessionState: ReaderSessionState = viewModel()
     val density = LocalDensity.current
 
-    // 恢复位置：页号与页内偏移都取自记住的位置，页高按**记住的页比例**推出来。
-    // 页高与未解码页的占位高同一出处（[pagePlaceholderHeightDp]）、同一比例来源（`ReaderPage` 的 lockedAspect），
+    /** 一屏高（dp）：首屏要取几页页头、页高退路都用它 */
+    val oneScreenHeightDp = with(density) { containerHeightPx.toDp().value }
+    /** 页容器宽（dp）：页高按比例折算时的分子 */
+    val pageWidthDp = with(density) { containerWidthPx.toDp().value }
+
+    // 恢复位置：页号与页内偏移都取自记住的位置，页高按**记住的页比例**推出来——与未解码页的占位高
+    // 同一个函数（[pageDisplayHeightDp]）、同一份比例来源（`ReaderSessionState.pageAspect`），
     // 首帧的页高与偏移因此互相吻合：不必先落页首再滚一次，也就没有中间帧。
+    // 页头那一级在这里还取不到（首屏准备里才读页头），恢复首帧按记住的比例摆。
     // 没有记住的位置时从入口页页首开始，且**不**读 LazyList 自己的像素保存态——那串像素是按离开那一刻的页高
     // 记的，套在占位页上会越界，把顶部页整页顶掉。
     val restoreAnchor = remember(bookId) { sessionState.scrollAnchor }
+    // 列表首帧落在哪一页：列表初值与首屏取页头的起点共用这一个值
+    val restorePage = readerRestorePage(restoreAnchor, startIndex)
     val restorePageHeightPx = with(density) {
-        val anchorAspect = restoreAnchor?.let { sessionState.pageAspect(it.page) }
-        pagePlaceholderHeightDp(containerWidthPx.toDp().value, anchorAspect).dp.roundToPx()
+        pageDisplayHeightDp(
+            containerWidthDp = pageWidthDp,
+            // 组合期还没读页头，页头那一级留空
+            pageAspect = null,
+            recentAspect = sessionState.pageAspect(restorePage),
+            viewportHeightDp = oneScreenHeightDp,
+        ).dp.roundToPx()
     }
 
     // 换书必须重建这两处：否则 B 会沿用 A 的页位。保证机制 = 导航层每次打开某本书都换
@@ -858,7 +870,7 @@ private fun ReaderSessionBody(
     // 时的兜底 —— 书 id 一变，本子树全部 remember（含页位、页边界表、按页缩放表、菜单）同样作废重建。
     val listState = remember(bookId) {
         LazyListState(
-            firstVisibleItemIndex = readerRestorePage(restoreAnchor, startIndex),
+            firstVisibleItemIndex = restorePage,
             firstVisibleItemScrollOffset = readerRestoreOffsetPx(restoreAnchor, restorePageHeightPx),
         )
     }
@@ -911,10 +923,6 @@ private fun ReaderSessionBody(
         }
     }
 
-    /** 一屏高（dp）：首屏取几页页头、以及页高退路的第三级都用它 */
-    val oneScreenHeightDp = with(density) { containerHeightPx.toDp().value }
-    val pageWidthDp = with(density) { containerWidthPx.toDp().value }
-
     // 页文件自带的宽高（只读图头，按页各一份）：开书首屏与跳页落地都**先取头、再摆位**。
     // 摆出来的就是真实页高，真图到达不改高 ⇒ 屏上已显示的内容不被顶动。
     // 值 null = 这一页读不出宽高（已知失败，不重复取）。
@@ -933,7 +941,7 @@ private fun ReaderSessionBody(
     /**
      * 从 [from] 起取够**一屏**的页头：这一屏各页的位置 = [from] 之前那些页的页高之和，
      * 因此要摆到屏上最后一页之前，页高都得是真实的（页头读不出就按 [pageDisplayHeightDp] 的退路摆）。
-     * 开书首屏与跳页落地共用这一处。
+     * 开书首屏与跳页落地共用这一处；[from] 是**列表首帧那一页**（恢复时不是入口页）。
      */
     suspend fun ensureScreenHeads(from: Int) {
         var filledDp = 0f
@@ -953,8 +961,8 @@ private fun ReaderSessionBody(
     // 开书首屏（条漫）：各页尺寸到手之前**整屏不上屏**，不得先画占位盒再改高。
     // 单页模式一屏一页、页高由视口定，不参与这套（不改单页模式）。
     var firstScreenSized by remember(bookId, handle) { mutableStateOf(mode != ReadingMode.WEBTOON) }
-    LaunchedEffect(bookId, handle, startIndex, containerWidthPx, containerHeightPx) {
-        if (mode == ReadingMode.WEBTOON && handle.pageCount > 0) ensureScreenHeads(startIndex)
+    LaunchedEffect(bookId, handle, restorePage, containerWidthPx, containerHeightPx) {
+        if (mode == ReadingMode.WEBTOON && handle.pageCount > 0) ensureScreenHeads(restorePage)
         firstScreenSized = true
     }
 
@@ -1834,9 +1842,8 @@ private fun ReaderPage(
         // 免得被 LazyColumn 预组合、或切模式时组合过却没上屏的页提前记成已出现）。
         // 条目回收后重新组合时保持 false ⇒ 淡入时长 0（直接上屏）。
         var firstShow by remember(bookId, index, targetWidthPx) { mutableStateOf(false) }
-        // 占位高：条漫按锁下的比例从页容器宽度推（纯函数一处给）。
-        // 取用顺序：页文件自带宽高 → 同书最近画出的页比例 → 一屏高，三者都给不出才落固定占位高。
-        // 单页模式两处比例都传 null，因此与条漫「比例未知」落同一档：固定占位高。
+        // 占位高：条漫按锁下的比例从页容器宽度推（纯函数一处给，来源顺序见 [pageDisplayHeightDp]）。
+        // 单页模式两处比例与一屏高都传 null，因此落固定占位高。
         val placeholderHeight = pageDisplayHeightDp(maxWidth.value, lockedHeadAspect, lockedAspect, screenHeightDp).dp
         // 首帧初值同步查解码缓存：书柜页预解码过的那张就在里面，因此本页**首帧**就是图片，
         // 不是「先黑一帧再出图」（查不到时照旧为 null，仍走下面的异步取解）
