@@ -65,7 +65,15 @@ import kotlinx.coroutines.launch
  * @param state 该容器自己的滚动状态（`LazyListState` / `LazyGridState` 都是 [ScrollableState]）；
  *   滚动量与内建滚动同口径（正 = 向后滚）。
  */
-internal fun Modifier.mouseDragScroll(state: ScrollableState): Modifier = composed {
+internal fun Modifier.mouseDragScroll(
+    state: ScrollableState,
+    /**
+     * 每真的落地一份拖动增量报一次：条漫据此解除跳页钉住（见 `core/touch/WebtoonJumpPin`）。
+     * 带内起手的段整段作废、一帧都不滚，因此不报。读的是最新一次组合给的那一份。
+     */
+    onUserScroll: () -> Unit = {},
+): Modifier = composed {
+    val scrollNotify = rememberUpdatedState(onUserScroll)
     val hostView = LocalView.current
     // 窗口焦点代号：每次失焦加一。判据在「这一条输入要不要落地」上（见 [MouseDragScrollGesture]），
     // 所以这里要的是一个随时可读的普通计数：它不是快照状态，读它不引起重组，也不受重组时机影响。
@@ -138,6 +146,8 @@ internal fun Modifier.mouseDragScroll(state: ScrollableState): Modifier = compos
                             when (effect) {
                                 is MouseDragEffect.ScrollBy -> if (effect.deltaPx != 0f) {
                                     state.dispatchRawDelta(effect.deltaPx)
+                                    // 真的滚起来了才算用户自己产生了一次滚动
+                                    scrollNotify.value()
                                     takenOver = true
                                 }
 
