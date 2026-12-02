@@ -9,30 +9,47 @@ import org.junit.Test
  * 指针自动隐藏的判据（纯逻辑，由 [PointerAutoHide] 承担）。
  *
  * 这一层与 `core/input/` 其余手势同一分工：**判定不是接线**——口径全在这里，`ui/` 只做事件翻译
- * （鼠标移动 / 触摸 / 左键或右键按下）与图标切换。时钟注入，下面每条口径都由用例直接驱动，
+ * （鼠标位置 / 触摸 / 左键或右键按下）、把 dp 换算成像素并切换图标。时钟注入，下面每条口径都由用例直接驱动，
  * 不需要组合、帧时钟、真实时间。
  *
  * 钉住的口径（spec §指针自动隐藏）：
- * 1. **停满 3 秒隐藏**：鼠标停止移动满 3 秒隐藏，计时从最后一次移动起算；
- * 2. **移动即恢复**：隐藏期间任何鼠标移动都按可见处理并重新计时，**没有死区**（判据里根本没有位移这一项）；
- * 3. **点击拦截**：隐藏时的左键或右键按下恢复指针、重新开始计时，并返回 true（这一整段被消费）；
+ * 1. **停满 3 秒隐藏**：鼠标停止被承认的移动满 3 秒隐藏，计时从最后一次被承认的移动起算；
+ * 2. **移动死区**：指针离上一次被承认的位置不足 [DEAD_ZONE_PX] 的移动既不恢复指针、也不重置计时；
+ *    判据是直线距离，来回摆动互相抵消、不累加；
+ * 3. **起点**：还没观测到指针位置时，第一笔观测只作起点，不恢复指针、不重置计时；
+ * 4. **点击拦截**：隐藏时的左键或右键按下恢复指针、重新开始计时，并返回 true（这一整段被消费）；
  *    可见时返回 false（点击照常），也不重置计时；抬起后的下一次点击照常；
- * 4. **其他恢复**：双击放大、阅读菜单出现、跨书条出现；恢复后重新开始计时；
- * 5. **面板在场时不隐藏**：这期间触摸面板也不隐藏，退场后重新计时；
- * 6. **立即隐藏**：没有面板在场时触摸正文；
- * 7. **滚轮不参与**：判据没有滚轮这一项输入——界面对滚轮不喂任何东西，因此它既不恢复也不重置计时。
+ * 5. **其他恢复**：双击放大、阅读菜单出现、跨书条出现；恢复后重新开始计时；
+ * 6. **面板在场时不隐藏**：这期间触摸面板也不隐藏，退场后重新计时；
+ * 7. **立即隐藏**：没有面板在场时触摸正文；
+ * 8. **滚轮不参与**：判据没有滚轮这一项输入——界面对滚轮不喂任何东西，因此它既不恢复也不重置计时。
  */
 class PointerAutoHideTest {
     private var now = 0L
+
     private val pointer = PointerAutoHide { now }
+
+    /** 指针当前所在位置（px） */
+    private var x = 0f
+    private var y = 0f
+
+    /** 指针移到 (px, py)（px） */
+    private fun moveTo(px: Float, py: Float = 0f) {
+        x = px
+        y = py
+        pointer.onMove(x, y, DEAD_ZONE_PX)
+    }
+
+    /** 指针从当前位置移动 [dx]/[dy]（px）；判位移的用例先落一笔当起点 */
+    private fun moveBy(dx: Float, dy: Float = 0f) = moveTo(x + dx, y + dy)
+
+    private fun touch() = pointer.onTouch()
 
     /** 时间前进（不改变指针状态，只把时钟推过去；隐藏与否由 [PointerAutoHide.advance] 收敛） */
     private fun pass(ms: Long) {
         now += ms
         pointer.advance()
     }
-
-    private fun move() = pointer.onActivity(PointerActivity.MOVE)
 
     // --- 停满 3 秒隐藏 ---
     @Test
@@ -44,39 +61,123 @@ class PointerAutoHideTest {
     }
 
     @Test
-    fun `计时从最后一次移动起算`() {
+    fun `计时从最后一次被承认的移动起算`() {
+        moveBy(0f)
         pass(2_000)
-        move()
+        moveBy(DEAD_ZONE_PX)
         pass(2_999)
         assertFalse("最后一次移动之后还没满 3 秒", pointer.hidden)
         pass(1)
         assertTrue(pointer.hidden)
     }
 
-    // --- 移动即恢复 ---
+    // --- 移动死区 ---
     @Test
-    fun `隐藏期间任何移动立即恢复`() {
+    fun `隐藏期间位移达到死区立即恢复`() {
+        moveBy(0f)
         pass(3_000)
         assertTrue(pointer.hidden)
-        move()
-        assertFalse("隐藏期间的鼠标移动按可见处理", pointer.hidden)
+        moveBy(DEAD_ZONE_PX)
+        assertFalse("位移达到死区的鼠标移动按可见处理", pointer.hidden)
     }
 
     @Test
-    fun `隐藏期间不停移动就一直可见`() {
+    fun `隐藏期间死区内的移动不恢复`() {
+        moveBy(0f)
         pass(3_000)
-        move()
+        assertTrue(pointer.hidden)
+        moveBy(DEAD_ZONE_PX - 1f)
+        assertTrue("位移不足死区的移动：保持隐藏", pointer.hidden)
+    }
+
+    @Test
+    fun `死区内的抖动不重置计时`() {
+        moveBy(0f)
+        pass(2_000)
+        moveBy(DEAD_ZONE_PX - 1f)
+        pass(999)
+        assertFalse("抖动不重置计时", pointer.hidden)
+        pass(1)
+        assertTrue("计时仍从最后一次被承认的移动起算", pointer.hidden)
+    }
+
+    @Test
+    fun `来回摆动互相抵消不累加`() {
+        moveBy(0f)
+        pass(3_000)
+        assertTrue(pointer.hidden)
+        repeat(10) {
+            moveTo(40f)
+            moveTo(-40f)
+        }
+        assertTrue("路径长度累加到 800px，但离上一次被承认的位置始终 40px：保持隐藏", pointer.hidden)
+    }
+
+    @Test
+    fun `斜向位移按直线距离判`() {
+        moveBy(0f)
+        pass(3_000)
+        assertTrue(pointer.hidden)
+        moveBy(30f, 39f)
+        assertTrue("斜向 49.2px 不足死区：保持隐藏", pointer.hidden)
+        moveBy(0f, 1f)
+        assertFalse("斜向正好 50px：按可见处理", pointer.hidden)
+    }
+
+    @Test
+    fun `达到死区的移动更新上一次被承认的位置`() {
+        moveBy(0f)
+        pass(3_000)
+        assertTrue(pointer.hidden)
+        moveBy(DEAD_ZONE_PX)
+        assertFalse(pointer.hidden)
+        pass(3_000)
+        assertTrue(pointer.hidden)
+        moveBy(DEAD_ZONE_PX - 1f)
+        assertTrue("距上一次被承认的位置不足死区", pointer.hidden)
+        moveBy(1f)
+        assertFalse("距上一次被承认的位置达到死区", pointer.hidden)
+    }
+
+    @Test
+    fun `还没观测到位置时第一笔只作起点`() {
+        pass(3_000)
+        assertTrue(pointer.hidden)
+        moveBy(500f, 500f)
+        assertTrue("第一笔只作起点，不算移动", pointer.hidden)
+        moveBy(DEAD_ZONE_PX - 1f)
+        assertTrue("距起点不足死区", pointer.hidden)
+        moveBy(1f)
+        assertFalse("距起点达到死区", pointer.hidden)
+    }
+
+    @Test
+    fun `死区按每次传入的像素判`() {
+        moveBy(0f)
+        pass(3_000)
+        assertTrue(pointer.hidden)
+        pointer.onMove(60f, 0f, 100f)
+        assertTrue("60px 不足这次传入的 100px：保持隐藏", pointer.hidden)
+        pointer.onMove(100f, 0f, 100f)
+        assertFalse("100px 达到这次传入的死区：按可见处理", pointer.hidden)
+    }
+
+    @Test
+    fun `隐藏期间不停被承认的移动就一直可见`() {
+        moveBy(0f)
+        pass(3_000)
         repeat(10) {
             pass(2_999)
-            move()
+            moveBy(DEAD_ZONE_PX)
         }
         assertFalse("每动一次都重新计时，永远差最后 1 毫秒", pointer.hidden)
     }
 
     @Test
     fun `恢复后重新计时`() {
+        moveBy(0f)
         pass(3_000)
-        move()
+        moveBy(DEAD_ZONE_PX)
         pass(2_999)
         assertFalse("恢复后从这次移动重新起算", pointer.hidden)
         pass(1)
@@ -182,7 +283,7 @@ class PointerAutoHideTest {
     @Test
     fun `面板开着时触摸面板不隐藏`() {
         pointer.setPanelPresent(PointerPanel.MENU, true)
-        pointer.onActivity(PointerActivity.TOUCH)
+        touch()
         assertFalse("菜单开着时触摸（落在菜单上）不隐藏指针", pointer.hidden)
     }
 
@@ -190,7 +291,7 @@ class PointerAutoHideTest {
     @Test
     fun `触摸正文立即隐藏`() {
         assertFalse(pointer.hidden)
-        pointer.onActivity(PointerActivity.TOUCH)
+        touch()
         assertTrue("没有面板在场时触摸正文立即隐藏", pointer.hidden)
     }
 
@@ -199,7 +300,7 @@ class PointerAutoHideTest {
         pointer.setPanelPresent(PointerPanel.MENU, true)
         pass(1_000)
         pointer.setPanelPresent(PointerPanel.MENU, false)
-        pointer.onActivity(PointerActivity.TOUCH)
+        touch()
         assertTrue(pointer.hidden)
     }
 
@@ -219,5 +320,10 @@ class PointerAutoHideTest {
         assertEquals(POINTER_HIDE_DELAY_MILLIS, pointer.state().hideDelayMillis)
         pointer.setPanelPresent(PointerPanel.MENU, true)
         assertEquals("面板开着：不安排隐藏", 0L, pointer.state().hideDelayMillis)
+    }
+
+    private companion object {
+        /** 移动死区（px）：判据只吃像素，界面侧按 LocalDensity 把 50dp 换算后传进来 */
+        const val DEAD_ZONE_PX = 50f
     }
 }

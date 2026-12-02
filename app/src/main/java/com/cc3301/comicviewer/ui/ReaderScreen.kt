@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -80,12 +81,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
 import com.cc3301.comicviewer.core.input.ForegroundClickGate
-import com.cc3301.comicviewer.core.input.PointerActivity
+import com.cc3301.comicviewer.core.input.POINTER_MOVE_DEAD_ZONE_DP
 import com.cc3301.comicviewer.core.input.PointerAutoHide
 import com.cc3301.comicviewer.core.input.PointerLedger
 import com.cc3301.comicviewer.core.input.PointerPanel
 import com.cc3301.comicviewer.core.input.WheelHandler
-import com.cc3301.comicviewer.core.input.readerSecondaryTapIntent
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
 import com.cc3301.comicviewer.core.reader.ZoomController
@@ -1041,6 +1041,7 @@ private fun ReaderSessionBody(
     // 指针自动隐藏（spec §指针自动隐藏）：判据在 `core/input/PointerAutoHide`（时钟注入，单测锁定），
     // 这里只做事件翻译与图标切换。
     val autoHide = remember { PointerAutoHide() }
+    val deadZonePx by rememberUpdatedState(with(density) { POINTER_MOVE_DEAD_ZONE_DP.dp.toPx() })
     // 界面侧的指针状态只有一个出处：判据类每次改完，界面从同一时刻重读一次（剩余延时由判据类按同一时钟算）。
     // 图标只订阅 hidden；剩余延时只在 effect 里读——在组合体里读它会让整棵正文随每一次鼠标移动重组。
     var pointerState by remember { mutableStateOf(autoHide.state()) }
@@ -1258,7 +1259,7 @@ private fun ReaderSessionBody(
         }
     }
 
-    // 触摸输入与鼠标左键（Compose 点击）走这里；鼠标右键走 readerSecondaryTapIntent → onTapIntent（两者共用分区判定）
+    // 触摸与鼠标（左键、右键、中键）都走 Compose 点按通路，落在这里（spec 故事 26/36）
     fun onTapZone(x: Float, width: Float) = onTapIntent(tapIntentAt(x, width))
 
     // 音量键翻页（spec 故事 39）：单页=翻一页、条漫=跳到下一页/上一页页首；
@@ -1282,8 +1283,8 @@ private fun ReaderSessionBody(
     }
     RegisterSlot(ServiceLocator.volumeKeySlot, volumeHandler)
 
-    // 鼠标接入（spec 故事 22/35/36）：滚轮与右键与音量键同一手法，注册给 MainActivity 的分发入口。
-    // 滚轮：单页模式一格=翻一页（条漫交给列表自身滚动）；右键：等价左键，走同一份触摸区域处理。
+    // 鼠标滚轮接入（spec 故事 22/35）：与音量键同一手法，注册给 MainActivity 的分发入口。
+    // 单页模式一格=翻一页（条漫交给列表自身滚动）。
     // 单页模式的滚轮在 MainActivity 就被这里吃掉、正文那层看不到这个事件；
     // 滚轮既不恢复指针也不重置计时（见 `core/input/PointerAutoHide`），书首/书末不翻页的格子同样不唤醒
     val wheelHandler = remember(host, mode) {
@@ -1294,21 +1295,6 @@ private fun ReaderSessionBody(
         }
     }
     RegisterSlot(ServiceLocator.wheelSlot, wheelHandler)
-
-    // 右键处理器（spec 故事 36）：与左键等价——动作落在同一份 onTapIntent。
-    // MainActivity 给出的是窗口坐标，减掉视口左边即与触摸/点击的节点坐标对齐（同 [readerPageIndexAt] 的换算）。
-    // 指针隐藏时右键只唤醒指针、不落地（判据见 [readerSecondaryTapIntent]）
-    val secondaryTapHandler: (Float) -> Unit = remember(host, bookId) {
-        { windowX ->
-            readerSecondaryTapIntent(
-                wakeConsumed = feedPointer { onWakeClick() },
-                clickAllowed = clickGate.allowsClick(),
-                x = windowX - viewportLeft,
-                width = viewportW,
-            )?.let { onTapIntent(it) }
-        }
-    }
-    RegisterSlot(ServiceLocator.mouseSecondaryTapSlot, secondaryTapHandler)
 
     /** 渲染投影：模块没推过状态的页就是适屏 */
     fun zoomOf(index: Int): ZoomState = zoomByPage[index] ?: ZoomState()
@@ -1454,8 +1440,8 @@ private fun ReaderSessionBody(
         Modifier
             .fillMaxSize()
             .pointerHoverIcon(if (pointerHidden) hiddenPointerIcon else PointerIcon.Default, overrideDescendants = true)
-            // 这里只做事件翻译，判据在 `core/input/PointerAutoHide`：鼠标移动（含按住拖动）恢复并重新计时；
-            // 触摸正文立即隐藏；滚轮不喂判据（它既不恢复也不重置计时）。
+            // 这里只做事件翻译，判据在 `core/input/PointerAutoHide`：鼠标位置（含按住拖动）喂判据，
+            // 触摸正文立即隐藏；滚轮不喂判据。
             // 读 Initial 阶段：先于菜单根那层点击拦截与列表/分页器消费看到事件。
             .pointerInput(autoHide) {
                 awaitPointerEventScope {
@@ -1466,13 +1452,13 @@ private fun ReaderSessionBody(
                                 val change = event.changes.firstOrNull()
                                 // 悬停事件只认鼠标指针：触摸与手写笔不计入移动，也不重置计时
                                 if (change != null && change.type == PointerType.Mouse) {
-                                    feedPointer { onActivity(PointerActivity.MOVE) }
+                                    feedPointer { onMove(change.position.x, change.position.y, deadZonePx) }
                                 }
                             }
                             PointerEventType.Press -> {
                                 val change = event.changes.firstOrNull()
                                 if (change != null && change.type != PointerType.Mouse) {
-                                    feedPointer { onActivity(PointerActivity.TOUCH) }
+                                    feedPointer { onTouch() }
                                 }
                             }
                         }

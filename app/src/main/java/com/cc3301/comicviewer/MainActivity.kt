@@ -24,7 +24,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.core.view.WindowCompat
 import com.cc3301.comicviewer.core.input.HistoryAction
-import com.cc3301.comicviewer.core.input.MOUSE_BUTTON_SECONDARY
 import com.cc3301.comicviewer.core.input.WheelAction
 import com.cc3301.comicviewer.core.input.sideButtonAction
 import com.cc3301.comicviewer.core.input.wheelAction
@@ -129,8 +128,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 鼠标支持（spec 故事 22/35/36/37）：滚轮、右键与侧键。
+     * 鼠标支持（spec 故事 22/35/37）：滚轮与侧键。
      * 与音量键同一手法——前台界面通过 ServiceLocator 注册处理器，这里只做分发，不耦合导航与阅读器状态。
+     * 点击（含右键与中键）不在这里分发：窗口把它当触摸点击交给 Compose 点按识别器。
      */
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         // 只处理鼠标：触摸板/触控笔不在范围内，交回系统
@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
                     -> Unit
                 }
             }
-            // 侧键与右键（spec 故事 36/37）
+            // 侧键（spec 故事 37）
             MotionEvent.ACTION_BUTTON_PRESS -> {
                 when (sideButtonAction(event.actionButton)) {
                     // 后退侧键 = 系统返回：与返回手势同一条链路（含阅读器内退出）
@@ -162,12 +162,6 @@ class MainActivity : ComponentActivity() {
                         if (ServiceLocator.forwardHistorySlot.value?.invoke() == true) return true
                     }
                     null -> Unit
-                }
-                if (event.actionButton == MOUSE_BUTTON_SECONDARY) {
-                    ServiceLocator.mouseSecondaryTapSlot.value?.let { onTap ->
-                        onTap(event.x)
-                        return true
-                    }
                 }
             }
             else -> Unit
