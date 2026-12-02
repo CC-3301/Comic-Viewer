@@ -1,14 +1,14 @@
 package com.cc3301.comicviewer.core.input
 
-import com.cc3301.comicviewer.core.touch.TapIntent
-import com.cc3301.comicviewer.core.touch.tapIntentAt
-
 /**
- * 鼠标输入映射（spec 故事 22/35/36/37）：把平台事件（滚轮、左右键、侧键）归一成纯函数结果，
- * 让滚轮三场景、左右键等价、侧键前进/后退这些规则能用 JVM 单测锁住，而不是散在 Compose 回调里。
+ * 鼠标输入映射（spec 故事 22/35/37）：把平台事件（滚轮、侧键）归一成纯函数结果，
+ * 让滚轮三场景与侧键前进/后退这些规则能用 JVM 单测锁住，而不是散在 Compose 回调里。
  *
  * 键位常量自行定义（值与 android.view.MotionEvent.BUTTON_* 一致），与 core/reader 的音量键常量同一手法：
  * 单测不加载框架类。
+ *
+ * 点击（含左右键与中键）不在这里判：窗口把鼠标按下当触摸点击交给 Compose 点按识别器，
+ * 分区判定只有 `core/touch` 的 `tapIntentAt` 一处（spec 故事 26/36）。
  */
 
 /** 鼠标键位（值与 MotionEvent.BUTTON_* 一致）：左键 / 右键 / 后退侧键 / 前进侧键 */
@@ -50,34 +50,6 @@ fun wheelAction(surface: WheelSurface, verticalDelta: Float): WheelAction = when
  * （true = 下一页），返回 true = 已消费。滚轮在 [WheelSurface.LIST]/[WheelSurface.WEBTOON] 下不拦截。
  */
 class WheelHandler(val surface: WheelSurface, val onWheelPageTurn: (Boolean) -> Boolean)
-
-/**
- * 鼠标键 + 点击横坐标 → 触摸区域意图（spec 故事 36）：只有右键走这里，其余键位不触发（返回 null）。
- * 左键不经这条通路（Compose 点击按触摸处理），因此这里不判左键。
- * 分区判定复用 [tapIntentAt]，与触摸输入是同一份契约（左区上一页 / 中区菜单 / 右区下一页）。
- */
-fun mouseTapIntent(button: Int, x: Float, width: Float): TapIntent? = when (button) {
-    MOUSE_BUTTON_SECONDARY -> tapIntentAt(x, width)
-    else -> null
-}
-
-/**
- * 阅读页右键的落地判据（spec 故事 36 / §指针自动隐藏）：返回 null = 这一次按下不落地，
- * 调用点因此不翻页、不呼菜单；右键不经过点按识别器，也不进双击历史。
- *
- * [wakeConsumed] = 这一次按下只唤醒了隐藏的指针，整段被消费；[clickAllowed] = 回前台 300ms 内同样丢弃
- * （判据见 [ForegroundClickGate]）。两者都不拦时才按触摸区域给意图。
- */
-fun readerSecondaryTapIntent(
-    wakeConsumed: Boolean,
-    clickAllowed: Boolean,
-    x: Float,
-    width: Float,
-): TapIntent? = when {
-    wakeConsumed -> null
-    !clickAllowed -> null
-    else -> tapIntentAt(x, width)
-}
 
 /** 浏览历史动作（spec 故事 37）：后退侧键 = 后退、前进侧键 = 前进 */
 enum class HistoryAction { BACK, FORWARD }
