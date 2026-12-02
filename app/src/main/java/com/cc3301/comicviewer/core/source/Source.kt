@@ -40,23 +40,6 @@ data class BrowseEntry(
     val pageCount: Int? = null,
 )
 
-/**
- * 路径菜单要列的一级目录：显示用的 [entry] + 它**是不是起点层本身**（[isStartLayer]）。
- *
- * [isStartLayer] = true 只在一种情形下成立：连接的起始浏览路径正好落在这一层的内容上
- *（Komga 把路径设成 `/series` 这类）——它跟起点层是同一屏，菜单据此把它指回起点层、
- * 不另压一层相同的（spec 故事 55）。文件源永远为 false（顶层条目不可能是根容器自己）。
- */
-data class TopLevelEntry(val entry: BrowseEntry, val isStartLayer: Boolean = false)
-
-/**
- * 路径菜单的「顶层」：列出 [entries] 的那一屏——[containerId] 是它的容器 id（`null` = 根容器），
- * 菜单里的 `/` 就指向它。
- * 默认（文件源与 Komga 默认起始路径）恒为根容器；Komga 把起始路径设到别处时，根容器成了那一处的列表，
- * 四入口那一屏改用分类根地址（`.../cat`）——见 [Source.topLevelEntries]。
- */
-data class TopLevelListing(val containerId: String?, val entries: List<TopLevelEntry>)
-
 /** 阅读进度（页码 0-based） */
 data class ReadingProgress(
     val pageIndex: Int,
@@ -95,9 +78,30 @@ interface BookHandle {
      * 只取这一页**开头** [maxBytes] 字节：给读图头用，不解整图、也不等整页字节。
      *
      * 来源读不出（不支持按段读、请求失败）时抛，与 [loadPage] 同一个错误口径——调用方按
-     * 页高的退路顺序摆位（见 pageDisplayHeightDp）。越界抛 IndexOutOfBoundsException。
+     * 页比例的退路顺序摆位（见 pageAspectOf）。越界抛 IndexOutOfBoundsException。
      */
     suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray
+}
+
+/**
+ * 打开一本书的结果（四来源一致，见 SPEC「空书怎么算」）。
+ *
+ * 三种结果各有判据，调用方按类型分岔，不再靠异常类型猜：
+ * - [Opened]：这本书，页数以句柄为准；
+ * - [EmptyBook]：书存在、一页都没有（压缩包内没有图片、Komga 返回空页列表），界面给中文空态；
+ * - [NotABook]：不是一本书（id 形状/前缀不对、越界引用、目录本层没有图片）。
+ *
+ * 断链、超时等暂时性故障不属于这三种，照旧抛出。
+ */
+sealed interface BookOpenResult {
+    /** 这本书：页数以 [BookHandle.pageCount] 为准（可能 0 页） */
+    data class Opened(val handle: BookHandle) : BookOpenResult
+
+    /** 书存在、一页都没有：句柄页数为 0，界面据此显示中文空态 */
+    data class EmptyBook(val handle: BookHandle) : BookOpenResult
+
+    /** 不是一本书：启动还原据此回落浏览层，阅读器给固定提示 */
+    data object NotABook : BookOpenResult
 }
 
 /**
@@ -168,7 +172,8 @@ interface Source {
      * `BROWSE_PAGE_SIZE`，现为 200）。调用方的夹法是「向下取整到页长的整数倍、且**不低于一页**」——
      * `maxPageSize < 一页长度` 时那个兜底会把 `size` 顶到一页长度（比本值大），与本属性「最多能要多少条」
      * 的语义相反（分页坐标本身不会错，`nextPage` 仍按 `page * pageSize` 推算，但请求会被服务器拒）。
-     * 现网四个来源都不命中这条（Komga 500 > 200，其余 [Int.MAX_VALUE]），因此只立边界、不改算式。
+     * 现网四个来源都不命中这条（Komga 500 > 200，其余 [Int.MAX_VALUE]），因此只立边界、不改算式；
+     * 这条前置条件由共享契约用例（`SourceBehaviorContract`）对每个来源钉住。
      *
      * 默认 [Int.MAX_VALUE]：本地来源（SAF / SMB / WebDAV 的文件层）一次给多少都行；
      * 有服务端分页上限的来源覆盖它（`KomgaSource` 给服务器页上限）。
@@ -176,14 +181,15 @@ interface Source {
     val maxPageSize: Int get() = Int.MAX_VALUE
 
     /**
-     * 打开一本书。
+     * 打开一本书，结果见 [BookOpenResult]：书 → [BookOpenResult.Opened]；
+     * 书存在但一页都没有（压缩包内没有图片、Komga 返回空页列表）→ [BookOpenResult.EmptyBook]，
+     * 界面据此显示中文空态（`ReaderScreen` 的「此书没有可显示的页面」），而不是一直转圈；
+     * 不是一本书（id 形状/前缀不对、越界引用、目录本层没有图片——只含子目录 / 只含压缩包 / 空目录）
+     * → [BookOpenResult.NotABook]。
      *
-     * **空书口径（四来源一致）**：书存在但**一页都没有**（压缩包内没有图片、Komga 返回空页列表）时返回
-     * `pageCount == 0` 的句柄，界面据此显示中文空态（`ReaderScreen` 的「此书没有可显示的页面」），而不是一直转圈；
-     * 抛 [IllegalArgumentException] 只留给**不是一本书**的输入（id 形状不对、越界引用、目录本层没有图片
-     * ——只含子目录 / 只含压缩包 / 空目录），判据见 [isNotABook]。
+     * 断链、超时等暂时性故障照旧抛出，不算这三种。
      */
-    suspend fun openBook(bookId: String): BookHandle
+    suspend fun openBook(bookId: String): BookOpenResult
 
     /** 未读过返回 null */
     suspend fun readProgress(bookId: String): ReadingProgress?
@@ -266,7 +272,7 @@ interface Source {
      * 同步读该容器**当前**的列表快照：不解析来源、不列目录、不探测、**不做任何 IO**
      * （实现方在组合期被调用：发布时间排序只查已算过的键，缺失用快照里的 mtime 兜底）。
      *
-     * 消费者是**不需要新鲜度**的两处：路径菜单的顶层条目（[cachedTopLevelEntries] 的默认实现）
+     * 消费者是**不需要新鲜度**的两处：路径菜单的根层条目（[cachedRootListing] 的默认实现）
      * 与诊断导出（`cache.list.entries`）。界面首屏**不用**它——进目录要的是「列完目录之后的新列表」
      * （`docs/spec/browsing.md`「进目录的单段式取数」），先把旧列表上屏再原地替换就是把过期的内容给人看。
      *
@@ -276,49 +282,39 @@ interface Source {
     fun cachedEntries(containerId: String?, sort: SortMode): List<BrowseEntry>? = null
 
     /**
-     * **目录树顶层**那一层的条目（spec 故事 55 的路径菜单要列的一级目录）：与 [listEntries] 的
-     * 「根容器」**不同义**——后者对 Komga 由连接的起始浏览路径决定（可能落在某系列或「阅读过」），
-     * 本方法恒给**来源自己的顶层**。
+     * **根层**那一层的条目（spec 故事 55 的路径菜单要列的一级目录）：四个来源一致 =
+     * 根容器（`containerId = null`）那一层。与连接的起始路径无关——起点层另由 [startLayer] 给出。
      *
      * - 默认实现 = 根容器（`containerId = null`）那一层，按 [sort] 排；菜单固定传 [SortMode.NAME]
      *   （菜单顺序与全局排序设置无关）
-     * - Komga 覆盖为固定的四入口（收藏 / 系列 / 书籍 / 阅读过），**不参与排序、不走网络**，
-     *   并把「起始路径正好落在某一类」的那一项标 [TopLevelEntry.isStartLayer]，
-     *   把 [TopLevelListing.containerId] 换成分类根（`.../cat`）——起始路径不默认时根容器不是四入口那一屏
+     * - Komga 覆盖为固定的四入口（收藏 / 系列 / 书籍 / 阅读过），**不参与排序、不走网络**
      * - 菜单只取其中的**目录**（`isBook = false`），实现不必替调用方过滤
      *
-     * 取数口径：先看 [cachedTopLevelEntries]（同步、零网络），没有才调本方法；
+     * 取数口径：先看 [cachedRootListing]（同步、零网络），没有才调本方法；
      * 实现方应让之后的调用不再走网络（默认实现靠 [listEntries] 自身的会话内缓存）。
      */
-    suspend fun topLevelEntries(sort: SortMode): TopLevelListing =
-        TopLevelListing(containerId = null, entries = listEntries(null, sort).map { TopLevelEntry(it) })
+    suspend fun rootListing(sort: SortMode): List<BrowseEntry> = listEntries(null, sort)
 
     /**
-     * [topLevelEntries] 的**会话内**缓存（同步、零网络、可在组合期调用）：没取过返回 null。
+     * [rootListing] 的**会话内**缓存（同步、零网络、可在组合期调用）：没取过返回 null。
      *
      * 默认读根容器的快照（[cachedEntries]；文件源的列表快照与排序方式无关，因此已看过的根层恒命中）；
      * Komga 覆盖为「四入口恒可给」——那是枚举构造的固定项，没有取数一说。
      */
-    fun cachedTopLevelEntries(): TopLevelListing? =
-        cachedEntries(null, SortMode.NAME)?.let { list ->
-            TopLevelListing(containerId = null, entries = list.map { TopLevelEntry(it) })
-        }
+    fun cachedRootListing(): List<BrowseEntry>? = cachedEntries(null, SortMode.NAME)
+
+    /**
+     * 连接的**起点层**：起点层那一屏的容器 id；`null` = 起点层就是根层。
+     *
+     * 只给身份、不给条目：起点层的内容按这个 id 调 [listEntries] 列。打开连接落在这一屏，
+     * 为此先列一次会多一次取数，所以这里不取数。默认 null（文件源的起点层就是根层）；
+     * Komga 由连接的起始浏览路径（`KomgaConnectionConfig.browsePath`）映射。
+     */
+    fun startLayer(): String? = null
 
     /** 释放来源持有的会话资源（SMB/WebDAV 连接、HTTP 连接池）；默认无操作 */
     fun close() {}
 }
-
-/**
- * 「不是一本书」的判据（**只有这一处**）：[Source.openBook] 用 [IllegalArgumentException] 表达这个失败。
- *
- * 两个消费者共用它，不再各自写类型判断：界面侧据此脱敏成中文提示（`readerOpenErrorMessage`），
- * 启动还原侧据此回落到浏览层（`resolveStartupRead`）。将来若要区分「id 形状不对」与「不是书」
- * （[Source.openBook] 目前把两者并列），只改这里。
- *
- * 注意：**其余任何失败都不算「不是书」**——断链/超时（`TransportFailure`、`SourceReadTimeoutException`）是暂时性故障，
- * 各处的处理只能是重试/冒泡，不能当成「这本不存在了」。
- */
-internal fun isNotABook(t: Throwable): Boolean = t is IllegalArgumentException
 
 /** 相邻书引用 */
 data class Neighbors(val prev: String?, val next: String?)
@@ -346,6 +342,19 @@ fun openStartIndex(progress: ReadingProgress?, alwaysFirstPage: Boolean, pageCou
 data class BookOpening(val handle: BookHandle, val startIndex: Int)
 
 /**
+ * [openBookAtLanding] 的结果：不是一本书时没有落点可给。
+ *
+ * 空书与「这本书」在这一层不分岔：页数以句柄为准，阅读器按 `pageCount == 0` 显示中文空态。
+ */
+sealed interface BookLanding {
+    /** 这本书的句柄与落点 */
+    data class Opened(val opening: BookOpening) : BookLanding
+
+    /** 不是一本书：阅读器给固定提示 */
+    data object NotABook : BookLanding
+}
+
+/**
  * 打开一本书并定好落点，**不写进度**。落点只由**这本书自己**的进度与当前开关值决定——
  * 换书（菜单上/下一本、跨书确认条）时上一本读到第几页一律不参与，因此 A→B→A 各自回到自己的页位；
  * 开关开启 = 第 1 页。
@@ -354,7 +363,11 @@ data class BookOpening(val handle: BookHandle, val startIndex: Int)
  * 先开书、再等首批解码的这段时间里用户可能改点另一本 / 返回 / 切走（= 取消，书没被打开），
  * 打开那一刻若写进度，「点了又取消」就会把这本书记成读过（浏览页上因此平白出现进度条）。
  */
-suspend fun openBookAtLanding(source: Source, bookId: String, alwaysFirstPage: Boolean): BookOpening {
-    val handle = source.openBook(bookId)
-    return BookOpening(handle, openStartIndex(source.readProgress(bookId), alwaysFirstPage, handle.pageCount))
+suspend fun openBookAtLanding(source: Source, bookId: String, alwaysFirstPage: Boolean): BookLanding {
+    val handle = when (val result = source.openBook(bookId)) {
+        is BookOpenResult.Opened -> result.handle
+        is BookOpenResult.EmptyBook -> result.handle
+        BookOpenResult.NotABook -> return BookLanding.NotABook
+    }
+    return BookLanding.Opened(BookOpening(handle, openStartIndex(source.readProgress(bookId), alwaysFirstPage, handle.pageCount)))
 }

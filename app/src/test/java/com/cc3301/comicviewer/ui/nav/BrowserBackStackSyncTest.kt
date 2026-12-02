@@ -51,7 +51,7 @@ import org.robolectric.annotation.Config
  * **本图是 `AppNav` 路由表的复刻**（建图走共用的 [navHostWith]）：只建被测路径需要的 destination，
  * route 串取自同一份 `Routes` 常量；改生产的接线必须同步 [newNav] 的那份 destination 清单。
  * 浏览器返回处理器那两行（`BackHandler`）无法在单测里跑到 compose，
- * 故 [browserBack] 复刻它的语义（返回决议 [browseBackInterception] 成立时 `goBack()+popBackStack()`，否则交回 NavController 默认弹栈）。
+ * 故 [browserBack] 复刻它的语义（返回决议 [BrowseNavigation.interceptsBack] 成立时 `goBack()+popBackStack()`，否则交回 NavController 默认弹栈）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -66,6 +66,9 @@ class BrowserBackStackSyncTest {
     private val session = testSessionState(recordBrowsingPath = { StartupStore.recordBrowsingPath(it) })
 
     private val history get() = session.browseHistory
+
+    /** 生产里由组合根建的浏览导航模块（本类与页面同形：真实的 `NavController` + 本次会话的浏览历史） */
+    private val browser get() = BrowseNavigation(nav, history)
 
     private val root = BrowseLocation(connId = 7, containerId = null)
     private val subdir = BrowseLocation(connId = 7, containerId = "dir-sub")
@@ -104,7 +107,7 @@ class BrowserBackStackSyncTest {
     )
 
     /**
-     * 夹具：把该层记入镜像并压到栈上（等价于 [navigateToBrowseLocation] 的**下钻**分支——
+     * 夹具：把该层记入镜像并压到栈上（等价于 [BrowseNavigation.enter] 的**下钻**分支——
      * 不含替换/收旧段语义，需要那些语义的用例直接调生产接缝）。
      */
     private fun openBrowser(location: BrowseLocation) {
@@ -120,17 +123,16 @@ class BrowserBackStackSyncTest {
      */
     private fun showBrowser(location: BrowseLocation) {
         openBrowser(location)
-        recordBrowsePosition(nav, history, location)
+        browser.land(location)
     }
 
     /**
      * `BrowserScreen` 的返回处理器语义：返回决议与回退栈一致时消费并弹一层，否则交回 NavController
-     * （生产实现就是 [browseBackInterception] + `goBack()` + `popBackStack()`）。
+     * （生产实现就是 [BrowseNavigation.interceptsBack] + [BrowseNavigation.back]）。
      */
     private fun browserBack(): Boolean {
-        if (!browseBackInterception(nav, history)) return false
-        history.goBack()
-        nav.popBackStack()
+        if (!browser.interceptsBack()) return false
+        browser.back()
         return true
     }
 
@@ -180,8 +182,8 @@ class BrowserBackStackSyncTest {
         showBrowser(subdir)
         showBrowser(deep) // 链 = 起点层 → A → B
         // 菜单跳兄弟目录：目标不在当前链上，链底因此钉在起点层
-        navigateToBrowseLocation(nav, history, BrowseLocation(7, "dir-x"), anchor = root)
-        assertEquals("链只有起点层与目标两层", listOf(root, BrowseLocation(7, "dir-x")), browseLayersOnStack(nav))
+        browser.enter(BrowseLocation(7, "dir-x"), anchor = root)
+        assertEquals("链只有起点层与目标两层", listOf(root, BrowseLocation(7, "dir-x")), browser.path())
         assertEquals(7L to "dir-x", browserLocation())
         assertTrue("返回落在起点层", browserBack())
         assertEquals(7L to null, browserLocation())
@@ -193,8 +195,8 @@ class BrowserBackStackSyncTest {
         showBrowser(subdir)
         showBrowser(deep)
         // 菜单跳当前路径上的 A：链截到它（链底参数不参与）
-        navigateToBrowseLocation(nav, history, subdir, anchor = root)
-        assertEquals(listOf(root, subdir), browseLayersOnStack(nav))
+        browser.enter(subdir, anchor = root)
+        assertEquals(listOf(root, subdir), browser.path())
         assertTrue("返回落在起点层", browserBack())
         assertEquals(7L to null, browserLocation())
     }
@@ -222,7 +224,7 @@ class BrowserBackStackSyncTest {
         openBrowser(root)
         openBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.SETTINGS)
+        browser.openTopLevel(Routes.SETTINGS)
 
         assertEquals(Routes.SETTINGS, nav.currentDestination?.route)
         assertEquals("浏览层留在其下：返回要回到进入前的界面", 2, browserLayers())
@@ -243,21 +245,21 @@ class BrowserBackStackSyncTest {
         openBrowser(root)
         openBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.HOME)
+        browser.openTopLevel(Routes.HOME)
         assertEquals(Routes.HOME, nav.currentDestination?.route)
         assertEquals("根首页 + 抽屉压上的首页，重复点不再叠第三层", 2, layers(Routes.HOME))
         nav.popBackStack()
         assertEquals(7L to "dir-sub", browserLocation())
 
-        navigateTopLevel(nav, Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.BOOKSHELF)
         assertEquals(Routes.BOOKSHELF, nav.currentDestination?.route)
         assertEquals("书柜只一层", 1, layers(Routes.BOOKSHELF))
         nav.popBackStack()
         assertEquals(7L to "dir-sub", browserLocation())
 
         // 重复点同一入口不叠加（launchSingleTop）
-        navigateTopLevel(nav, Routes.BOOKSHELF)
-        navigateTopLevel(nav, Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.BOOKSHELF)
         assertEquals(1, layers(Routes.BOOKSHELF))
         nav.popBackStack()
         assertEquals(7L to "dir-sub", browserLocation())
@@ -268,8 +270,8 @@ class BrowserBackStackSyncTest {
         openBrowser(root)
         openBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.SETTINGS)
-        navigateTopLevel(nav, Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.SETTINGS)
+        browser.openTopLevel(Routes.BOOKSHELF)
 
         assertEquals("顶层入口层不叠加：设置被书柜换掉", 0, layers(Routes.SETTINGS))
         assertEquals(1, layers(Routes.BOOKSHELF))
@@ -284,19 +286,19 @@ class BrowserBackStackSyncTest {
     @Test
     fun `纯顶层入口链交替进入层数有界 返回逆序逐层回`() {
         // 无浏览层起手：[HOME]。复现路径就是这一串（每次交替都新增一层即红）
-        navigateTopLevel(nav, Routes.BOOKSHELF) // 首次访问：书柜
-        navigateTopLevel(nav, Routes.SETTINGS) // 首次访问：设置
+        browser.openTopLevel(Routes.BOOKSHELF) // 首次访问：书柜
+        browser.openTopLevel(Routes.SETTINGS) // 首次访问：设置
         assertEquals("上界 = 浏览层(0) + 3 个顶层入口", 3, topLevelLayers())
 
         // 交替再进入已在区域内的入口：回到那一层（丢掉它之上的中间层），不叠第二层
-        navigateTopLevel(nav, Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.BOOKSHELF)
         assertEquals("书柜只一层", 1, layers(Routes.BOOKSHELF))
         assertEquals("它之上的设置被丢掉", 0, layers(Routes.SETTINGS))
         assertEquals(2, topLevelLayers())
 
-        navigateTopLevel(nav, Routes.SETTINGS)
-        navigateTopLevel(nav, Routes.BOOKSHELF)
-        navigateTopLevel(nav, Routes.SETTINGS)
+        browser.openTopLevel(Routes.SETTINGS)
+        browser.openTopLevel(Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.SETTINGS)
         assertEquals("反复交替不再增长：首页 + 书柜 + 设置", 3, topLevelLayers())
         assertEquals(1, layers(Routes.BOOKSHELF))
         assertEquals(1, layers(Routes.SETTINGS))
@@ -315,10 +317,10 @@ class BrowserBackStackSyncTest {
         openBrowser(root)
         openBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.BOOKSHELF)
-        navigateTopLevel(nav, Routes.SETTINGS)
-        navigateTopLevel(nav, Routes.BOOKSHELF)
-        navigateTopLevel(nav, Routes.SETTINGS)
+        browser.openTopLevel(Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.SETTINGS)
+        browser.openTopLevel(Routes.BOOKSHELF)
+        browser.openTopLevel(Routes.SETTINGS)
 
         assertEquals("浏览层始终是那两层，没有被复制", 2, browserLayers())
         assertEquals("浏览层之上的顶层入口层有界：最多一个入口层", 1, layers(Routes.BOOKSHELF) + layers(Routes.SETTINGS))
@@ -338,9 +340,9 @@ class BrowserBackStackSyncTest {
     fun `抽屉阅读器入口返回落到进入前的子文件夹`() {
         openBrowser(root)
         openBrowser(subdir)
-        navigateTopLevel(nav, Routes.SETTINGS)
+        browser.openTopLevel(Routes.SETTINGS)
 
-        openReaderFromDrawer(nav, history, LastRead(connId = 7, bookId = "book-1"))
+        browser.openReaderFromDrawer(LastRead(connId = 7, bookId = "book-1"))
 
         assertEquals("设置层被收掉，浏览层留在阅读器之下", 0, layers(Routes.SETTINGS))
         assertEquals("浏览层不重复", 2, browserLayers())
@@ -370,8 +372,8 @@ class BrowserBackStackSyncTest {
         // 重启：新的 NavController（回退栈全新），启动按落盘路径重建整条层级链
         nav = newNav()
         val path = startupBrowsePath(StartupStore.browsingPath(), deep)
-        resetBrowseHistoryForStartup(history, path)
-        pushBrowserPath(nav, path)
+        browser.resetHistory(path)
+        browser.pushPath(path)
 
         assertEquals("回到退出时那一层", 7L to "dir-deep", browserLocation())
         assertEquals("该层及其上级层级都在返回路径上", 3, browserLayers())
@@ -406,8 +408,8 @@ class BrowserBackStackSyncTest {
             BrowseLocation(browsing.connId, browsing.containerId),
         )
         nav = newNav()
-        resetBrowseHistoryForStartup(history, path)
-        pushBrowserPath(nav, path)
+        browser.resetHistory(path)
+        browser.pushPath(path)
 
         assertEquals("回到退出时那一层", 7L to "dir-deep", browserLocation())
         assertEquals("该层及其上级都在返回路径上", 3, browserLayers())
@@ -428,8 +430,8 @@ class BrowserBackStackSyncTest {
 
         nav = newNav()
         val path = startupBrowsePath(StartupStore.browsingPath(), root)
-        resetBrowseHistoryForStartup(history, path)
-        pushBrowserPath(nav, path)
+        browser.resetHistory(path)
+        browser.pushPath(path)
 
         assertFalse("回退栈只有一层浏览页：canGoBack 不得为真", history.canGoBack)
         assertEquals(root, history.current)
@@ -456,7 +458,7 @@ class BrowserBackStackSyncTest {
         assertTrue(history.canGoBack)
         assertTrue(history.canGoForward)
 
-        resetBrowseHistoryForStartup(history, listOf(root, subdir))
+        browser.resetHistory(listOf(root, subdir))
 
         assertEquals(subdir, history.current)
         assertEquals("历史 = 恢复路径（与重建出来的回退栈逐层对应）", listOf(root, subdir), history.path())
@@ -469,7 +471,7 @@ class BrowserBackStackSyncTest {
         history.record(root)
         history.record(subdir)
 
-        resetBrowseHistoryForStartup(history, emptyList())
+        browser.resetHistory(emptyList())
 
         assertNull(history.current)
         assertFalse(history.canGoBack)
@@ -484,7 +486,7 @@ class BrowserBackStackSyncTest {
         nav.navigate(Routes.browser(subdir.connId, subdir.containerId))
         assertNull(history.current)
 
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
 
         assertEquals("历史补齐到与回退栈里的浏览层逐层对应", listOf(root, subdir), history.path())
         assertTrue(browserBack())
@@ -500,14 +502,14 @@ class BrowserBackStackSyncTest {
         openBrowser(subdir)
 
         // 旋转这类 Activity 重建：历史随进程存活、本就与回退栈一致，重建入口必须让它原样
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
 
         assertEquals(listOf(root, subdir), history.path())
         assertTrue(history.canGoBack)
 
         // 上一会话残留（镜像多出一层栈里没有的层）：重建入口按栈把它抹掉，返回决议随之与栈一致
         history.record(deep)
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
         assertEquals(listOf(root, subdir), history.path())
     }
 
@@ -524,16 +526,16 @@ class BrowserBackStackSyncTest {
         showBrowser(subdir)
 
         // 侧滑 → 首页 → 来源（本地根列表）→ 点该连接（`openConnectionRoot`）→ 再进 B（`openEntry`）
-        navigateTopLevel(nav, Routes.HOME)
+        browser.openTopLevel(Routes.HOME)
         nav.navigate(Routes.LOCAL_ROOTS)
-        navigateToBrowseLocation(nav, history, root)
+        browser.enter(root)
 
         assertEquals("重开路径后只保留目标这一层：${routesOnStack()}", 1, browserLayers())
         assertEquals("历史是栈里浏览层的镜像", listOf(root), history.path())
         assertEquals("抽屉压上的重复首页被去重（只有栈底那个）：${routesOnStack()}", 1, layers(Routes.HOME))
         assertEquals("来源列表（非浏览层）重压在浏览层之下：返回落它", Routes.LOCAL_ROOTS, routeBelowTop())
 
-        navigateToBrowseLocation(nav, history, subdir)
+        browser.enter(subdir)
         assertEquals("下钻一层：栈里共两层浏览层", 2, browserLayers())
         assertEquals("历史是栈里浏览层的镜像", listOf(root, subdir), history.path())
 
@@ -553,12 +555,12 @@ class BrowserBackStackSyncTest {
         showBrowser(subdir)
 
         repeat(3) { round ->
-            navigateTopLevel(nav, Routes.HOME)
+            browser.openTopLevel(Routes.HOME)
             nav.navigate(Routes.LOCAL_ROOTS)
-            navigateToBrowseLocation(nav, history, root)
+            browser.enter(root)
 
             assertEquals("第 ${round + 1} 圈：重开路径后只有目标这一层", 1, browserLayers())
-            navigateToBrowseLocation(nav, history, subdir)
+            browser.enter(subdir)
             assertEquals("下钻一层：栈里共两层浏览层", 2, browserLayers())
             assertEquals(listOf(root, subdir), history.path())
             assertTrue(browserBack())
@@ -576,10 +578,10 @@ class BrowserBackStackSyncTest {
         showBrowser(root)
         showBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.HOME)
+        browser.openTopLevel(Routes.HOME)
         nav.navigate(Routes.LOCAL_ROOTS)
         val other = BrowseLocation(connId = 9, containerId = null)
-        navigateToBrowseLocation(nav, history, other)
+        browser.enter(other)
 
         assertEquals("新连接的根层是唯一一段：旧连接的层不会叠在它下面", 1, browserLayers())
         assertEquals(listOf(other), history.path())
@@ -598,8 +600,8 @@ class BrowserBackStackSyncTest {
         showBrowser(root)
         showBrowser(subdir) // 人在子文件夹 B
 
-        navigateTopLevel(nav, Routes.BOOKSHELF) // 侧滑 → 书柜
-        navigateToBrowseLocation(nav, history, root) // 书柜里点该连接（= openConnectionRoot）
+        browser.openTopLevel(Routes.BOOKSHELF) // 侧滑 → 书柜
+        browser.enter(root) // 书柜里点该连接（= openConnectionRoot）
 
         assertEquals("目标是栈里已有的根层：回到它（替换），不再追加一段", 1, browserLayers())
         assertEquals(listOf(root), history.path())
@@ -616,10 +618,10 @@ class BrowserBackStackSyncTest {
         showBrowser(root)
         showBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.HOME)
+        browser.openTopLevel(Routes.HOME)
         nav.navigate(Routes.LOCAL_ROOTS)
         val other = BrowseLocation(connId = 9, containerId = null)
-        navigateToBrowseLocation(nav, history, other)
+        browser.enter(other)
 
         assertEquals("换连接：旧段被收，只压新连接的根层", 1, browserLayers())
         assertEquals("来源列表重压在浏览层之下", Routes.LOCAL_ROOTS, routeBelowTop())
@@ -638,11 +640,11 @@ class BrowserBackStackSyncTest {
         assertTrue("返回后还有可前进的位置（spec 故事 37）", history.canGoForward)
 
         // 浏览页显示时的镜像同步不清前进栈（否则鼠标前进侧键会在返回后立刻失效）
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
         assertTrue(history.canGoForward)
 
         // 导航到新位置（下钻）清掉前进历史
-        navigateToBrowseLocation(nav, history, deep)
+        browser.enter(deep)
         assertFalse("导航到新位置：前进历史作废（与 record 一致）", history.canGoForward)
     }
 
@@ -651,9 +653,9 @@ class BrowserBackStackSyncTest {
         showBrowser(root)
         showBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.HOME)
+        browser.openTopLevel(Routes.HOME)
         nav.navigate(Routes.LOCAL_ROOTS)
-        navigateToBrowseLocation(nav, history, root)
+        browser.enter(root)
 
         // 两个落盘键必须同源（路径取自回退栈）：否则启动侧「最后一层 = 恢复位置」判据不成立、只恢复一层
         val browsing = StartupStore.lastBrowsing()!!
@@ -666,9 +668,9 @@ class BrowserBackStackSyncTest {
             StartupStore.browsingPath(),
             BrowseLocation(browsing.connId, browsing.containerId),
         )
-        resetBrowseHistoryForStartup(history, path)
-        pushBrowserPath(nav, path)
-        syncBrowseHistory(history, nav)
+        browser.resetHistory(path)
+        browser.pushPath(path)
+        browser.syncHistory()
 
         assertEquals(1, browserLayers())
         assertFalse(browserBack())
@@ -684,8 +686,8 @@ class BrowserBackStackSyncTest {
         nav.navigate(Routes.browser(subdir.connId, subdir.containerId))
 
         // 落地按落盘路径重建（只跳过「栈顶那一层」时栈里已有的层会被再压一遍 → 镜像与栈多出一段）
-        pushBrowserPath(nav, listOf(root, subdir))
-        syncBrowseHistory(history, nav)
+        browser.pushPath(listOf(root, subdir))
+        browser.syncHistory()
 
         assertEquals("已还原的层不重复压", 2, browserLayers())
         assertEquals(listOf(root, subdir), history.path())
@@ -700,26 +702,26 @@ class BrowserBackStackSyncTest {
         // 进程级历史被上一会话残留污染：镜像里多了一层栈里没有的层（游标漂移同形）
         history.record(deep)
 
-        assertFalse("不一致：不接管返回（不会弹到历史里那层）", browseBackInterception(nav, history))
+        assertFalse("不一致：不接管返回（不会弹到历史里那层）", browser.interceptsBack())
         nav.popBackStack() // 系统返回：弹一层
         assertEquals("回到上一层（不是弹到历史里的 deep，也不是退出 APP）", 7L to null, browserLocation())
 
         // 浏览页显示时按栈重建镜像，此后返回决议又与栈一致
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
         assertEquals(listOf(root), history.path())
-        assertFalse(browseBackInterception(nav, history))
+        assertFalse(browser.interceptsBack())
     }
 
     @Test
     fun `栈顶之下紧邻的不是浏览层时不接管返回`() {
         openBrowser(root)
         // 构造一条不一致的栈：浏览层之上又夹了一层设置（生产路径不会造出来；这里是返回决议的降级校验）
-        navigateTopLevel(nav, Routes.SETTINGS)
+        browser.openTopLevel(Routes.SETTINGS)
         nav.navigate(Routes.browser(subdir.connId, subdir.containerId))
         history.record(subdir)
 
         assertEquals("镜像与栈里的浏览层一致", listOf(root, subdir), history.path())
-        assertFalse("但弹一层落到的不是历史里的那一层（设置）→ 不接管", browseBackInterception(nav, history))
+        assertFalse("但弹一层落到的不是历史里的那一层（设置）→ 不接管", browser.interceptsBack())
         nav.popBackStack()
         assertEquals("交回系统：弹一层落到设置，不会弹到历史里的 root", Routes.SETTINGS, nav.currentDestination?.route)
     }
@@ -738,9 +740,9 @@ class BrowserBackStackSyncTest {
         showBrowser(root)
         showBrowser(subdir) // A
 
-        navigateTopLevel(nav, Routes.SETTINGS)
+        browser.openTopLevel(Routes.SETTINGS)
         // 生产写点（AppNav 的 LaunchedEffect(currentRoute)）：顶层落点 + 它之下那段链一起落盘
-        recordTopLevelForRoute(Routes.SETTINGS, nav)
+        browser.recordTopLevel(Routes.SETTINGS)
         assertEquals(LastTopLevel.SETTINGS, StartupStore.lastTopLevel())
         assertEquals("链 = 设置下面那段浏览层", listOf(root, subdir), StartupStore.topLevelBrowseChain())
 
@@ -751,8 +753,8 @@ class BrowserBackStackSyncTest {
             StartupStore.lastTopLevel(),
             StartupStore.topLevelBrowseChain(),
         )
-        landStartupTopLevel(nav, history, Routes.SETTINGS, chain)
-        syncBrowseHistory(history, nav)
+        browser.landStartupTopLevel(Routes.SETTINGS, chain, startLayer = null)
+        browser.syncHistory()
 
         assertEquals("重开后仍落在设置", Routes.SETTINGS, nav.currentDestination?.route)
         assertEquals("设置之下重建出 A 及其上级（连接根层）", 2, browserLayers())
@@ -774,17 +776,16 @@ class BrowserBackStackSyncTest {
         showBrowser(root)
         showBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.BOOKSHELF)
-        recordTopLevelForRoute(Routes.BOOKSHELF, nav)
+        browser.openTopLevel(Routes.BOOKSHELF)
+        browser.recordTopLevel(Routes.BOOKSHELF)
 
         nav = newNav()
-        landStartupTopLevel(
-            nav,
-            history,
+        browser.landStartupTopLevel(
             Routes.BOOKSHELF,
             browseChainBelowTopLevel(Routes.BOOKSHELF, StartupStore.lastTopLevel(), StartupStore.topLevelBrowseChain()),
+            startLayer = null,
         )
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
 
         assertEquals(Routes.BOOKSHELF, nav.currentDestination?.route)
         assertEquals("书柜只一层（不叠层）", 1, layers(Routes.BOOKSHELF))
@@ -800,18 +801,17 @@ class BrowserBackStackSyncTest {
         showBrowser(root)
         showBrowser(subdir)
 
-        navigateTopLevel(nav, Routes.HOME) // 抽屉首页压在 A 之上
+        browser.openTopLevel(Routes.HOME) // 抽屉首页压在 A 之上
         assertEquals("线上同形：栈底根首页 + 抽屉压上的首页", 2, layers(Routes.HOME))
-        recordTopLevelForRoute(Routes.HOME, nav)
+        browser.recordTopLevel(Routes.HOME)
 
         nav = newNav()
-        landStartupTopLevel(
-            nav,
-            history,
+        browser.landStartupTopLevel(
             Routes.HOME,
             browseChainBelowTopLevel(Routes.HOME, StartupStore.lastTopLevel(), StartupStore.topLevelBrowseChain()),
+            startLayer = null,
         )
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
 
         assertEquals(Routes.HOME, nav.currentDestination?.route)
         assertEquals("重建后仍只有两层首页（不多叠）", 2, layers(Routes.HOME))
@@ -829,18 +829,17 @@ class BrowserBackStackSyncTest {
     @Test
     fun `首页直接进设置后关APP重开 返回回到首页不退出`() {
         // 恢复落在任意非首页界面都要逐级回退——这条路径下面本来就没有浏览层（设置直接压在根首页上）
-        navigateTopLevel(nav, Routes.SETTINGS)
-        recordTopLevelForRoute(Routes.SETTINGS, nav)
+        browser.openTopLevel(Routes.SETTINGS)
+        browser.recordTopLevel(Routes.SETTINGS)
         assertEquals(emptyList<BrowseLocation>(), StartupStore.topLevelBrowseChain())
 
         nav = newNav()
-        landStartupTopLevel(
-            nav,
-            history,
+        browser.landStartupTopLevel(
             Routes.SETTINGS,
             browseChainBelowTopLevel(Routes.SETTINGS, StartupStore.lastTopLevel(), StartupStore.topLevelBrowseChain()),
+            startLayer = null,
         )
-        syncBrowseHistory(history, nav)
+        browser.syncHistory()
 
         assertEquals(0, browserLayers())
         assertEquals("根首页 + 设置两层（没有多出的浏览层）", 1, layers(Routes.HOME))
@@ -863,8 +862,8 @@ class BrowserBackStackSyncTest {
         assertEquals("旧数据没有这个键 ⇒ 不恢复任何链", emptyList<BrowseLocation>(), chain)
 
         nav = newNav()
-        landStartupTopLevel(nav, history, Routes.HOME, chain)
-        syncBrowseHistory(history, nav)
+        browser.landStartupTopLevel(Routes.HOME, chain, startLayer = null)
+        browser.syncHistory()
 
         assertEquals("只有根首页一层：返回键走「再按一次退出」", 1, layers(Routes.HOME))
         assertEquals(0, browserLayers())
@@ -887,9 +886,9 @@ class BrowserBackStackSyncTest {
     fun `顶层落点的写点把链与顶层落点一起写 其余路由不动这份链`() {
         showBrowser(root)
         showBrowser(subdir)
-        navigateTopLevel(nav, Routes.SETTINGS)
+        browser.openTopLevel(Routes.SETTINGS)
 
-        recordTopLevelForRoute(Routes.SETTINGS, nav)
+        browser.recordTopLevel(Routes.SETTINGS)
         assertEquals(LastTopLevel.SETTINGS, StartupStore.lastTopLevel())
         assertEquals(listOf(root, subdir), StartupStore.topLevelBrowseChain())
 
@@ -899,15 +898,15 @@ class BrowserBackStackSyncTest {
 
         // 离开顶层（回到浏览层 / 进阅读器）：顶层落点被清，但这份链保持原样（写点只在停在顶层入口那一帧）
         nav = newNav()
-        recordTopLevelForRoute(Routes.BROWSER, nav)
+        browser.recordTopLevel(Routes.BROWSER)
         assertNull(StartupStore.lastTopLevel())
         assertEquals(listOf(root, subdir), StartupStore.topLevelBrowseChain())
-        recordTopLevelForRoute(Routes.READER, nav)
+        browser.recordTopLevel(Routes.READER)
         assertEquals(listOf(root, subdir), StartupStore.topLevelBrowseChain())
 
         // 来源列表这类中层界面：本次不写，两个键都不变
         StartupStore.recordTopLevel(LastTopLevel.BOOKSHELF)
-        recordTopLevelForRoute(Routes.LOCAL_ROOTS, nav)
+        browser.recordTopLevel(Routes.LOCAL_ROOTS)
         assertEquals(LastTopLevel.BOOKSHELF, StartupStore.lastTopLevel())
         assertEquals(listOf(root, subdir), StartupStore.topLevelBrowseChain())
     }
@@ -941,8 +940,8 @@ class BrowserBackStackSyncTest {
 
         // 行为面：链留着 ⇒ 重启落在设置后按返回仍回到 A（不是首页），即「偶发一次」也不会发生
         nav = newNav()
-        landStartupTopLevel(nav, history, Routes.SETTINGS, usableTopLevelBrowseChain(candidate, readFailed))
-        syncBrowseHistory(history, nav)
+        browser.landStartupTopLevel(Routes.SETTINGS, usableTopLevelBrowseChain(candidate, readFailed), startLayer = null)
+        browser.syncHistory()
         assertEquals(2, browserLayers())
         nav.popBackStack()
         assertEquals(7L to "dir-sub", browserLocation())
@@ -1012,20 +1011,20 @@ class BrowserBackStackSyncTest {
      * 启动按**落盘路径**重建整条层级链（进程被杀后最常见的那条路）时，名字也必须随路由压上栈、
      * 并跟着镜像回到落盘值——只修「点进去」那一侧的话，重建出来的层标题仍会退到 id 末段。
      *
-     * 判别力：`pushBrowserPath` 不传第三参 ⇒ 第二条断言读到 null；
+     * 判别力：`pushPath` 不传第三参 ⇒ 第二条断言读到 null；
      * 镜像/落盘不带名字 ⇒ 第三条断言读到 `[null, null]`。
      */
     @Test
     fun `启动按落盘路径重建时 名字也随路由压上栈并回写落盘`() {
         val path = listOf(root, BrowseLocation(connId = 7, containerId = "dir-sub", containerName = "第3话"))
-        resetBrowseHistoryForStartup(history, path)
-        pushBrowserPath(nav, path)
+        browser.resetHistory(path)
+        browser.pushPath(path)
 
-        assertEquals("压栈顺序与路径一致", listOf(root, subdir), browseLayersOnStack(nav).map { BrowseLocation(it.connId, it.containerId) })
-        assertEquals("重建出来的层带上了名字", "第3话", browseLayersOnStack(nav).last().containerName)
+        assertEquals("压栈顺序与路径一致", listOf(root, subdir), browser.path().map { BrowseLocation(it.connId, it.containerId) })
+        assertEquals("重建出来的层带上了名字", "第3话", browser.path().last().containerName)
 
         // 落盘（生产写点 [recordBrowsePosition]）：名字跟着走到「下次启动要读的那份路径」里
-        recordBrowsePosition(nav, history, BrowseLocation(7, "dir-sub", containerName = "第3话"))
+        browser.land(BrowseLocation(7, "dir-sub", containerName = "第3话"))
         assertEquals(listOf(null, "第3话"), StartupStore.browsingPath().map { it.containerName })
     }
 }

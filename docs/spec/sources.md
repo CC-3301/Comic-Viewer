@@ -55,7 +55,8 @@ REST 接口：
 
 **起始浏览路径**（存进 `browsePath` 键；和 baseUrl 里的 URL 子路径不是一回事）：
 
-- 取值 `/`、`/collections[/<id>]`、`/series[/<id>]`、`/books`、`/read`，决定 `listEntries(null)` 落到哪一层
+- 取值 `/`、`/collections[/<id>]`、`/series[/<id>]`、`/books`、`/read`，决定起点层（`Source.startLayer()` 返回的容器 id）；
+  `listEntries(containerId = null)` 恒为根层四入口，与这里无关
 - 不合格或没填一律回落到 `/`
 - 段名是**写死的短名**（不随界面文案变）；解析时**也认最早落过的中文段**
 - 「阅读过」固定按最近阅读倒序（故事 14/15 的例外）

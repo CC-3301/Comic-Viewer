@@ -10,9 +10,9 @@ import com.cc3301.comicviewer.core.nav.LastBrowsing
 import com.cc3301.comicviewer.core.nav.LastRead
 import com.cc3301.comicviewer.core.nav.LastTopLevel
 import com.cc3301.comicviewer.core.nav.StartupTarget
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.SortMode
-import com.cc3301.comicviewer.core.source.isNotABook
 import com.cc3301.comicviewer.ui.AppSettings
 import com.cc3301.comicviewer.ui.BrowseScrollLayer
 import com.cc3301.comicviewer.ui.ForwardEntryScrollResets
@@ -25,13 +25,139 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 浏览链与启动落地的导航操作层：**把导航操作应用到 `NavController` 上的那一层**（这一口径只在本文件声明），
- * 与 `core/nav/`（`BrowseHistory` / `StartupRouting`）配对——core 侧是纯数据，本文件把它落到回退栈上。
- * 过渡与动画数字不在这里（见 `NavTransition.kt`）；`AppNav` 组合体只接线，不直接持有这些操作。
+ * 浏览导航模块：**「返回栈 = 浏览路径 = 浏览历史 = 顶层落点」这条不变量的唯一所有者**。
  *
- * `nav.currentBackStack` 标了 `RestrictedApi`：本项目需要读**整条**回退栈（「回退栈是唯一事实来源」，
- * 见 `syncBrowseHistory`），而 Navigation 的公开面只给当前项与可见项（都不够），因此这里逐个函数声明式抑制。
+ * 与 `core/nav/`（`BrowseHistory` / `StartupRouting`）配对：core 侧是纯数据，本模块按同一份判据把它落到
+ * 回退栈上——浏览层每次变化都按实际回退栈重建历史镜像，落盘的「停留位置 + 整条路径」因此恒与栈一致。
+ * `NavHostController` 与 `BrowseHistory` 由构造传入、留在内部：调用方只选入口，不自己排调用顺序。
+ *
+ * 入口只分五类：
+ * - **落位** [land]：把这一层记为「上次停留的位置」，整条路径一起落盘；
+ * - **进入** [enter]：用户点条目 / 点连接驱动的浏览层导航；
+ * - **返回** [back]、[interceptsBack]、[popTargetLayer]：浏览页接管返回时弹的那一层与判据；
+ * - **顶层** [openTopLevel]、[recordTopLevel]、[openReaderFromDrawer]：抽屉顶层入口与顶层落点写点；
+ * - **启动重建** [landStartupBrowser]、[landStartupTopLevel]、[landStartupReaderPath]、[navigateStartupReader]、
+ *   [pushStartupRootHome]、[resetHistory]、[pushPath]、[syncHistory]：按落盘状态把整条路径重建到栈上。
+ *
+ * 过渡与动画数字不在本模块（见 `NavTransition.kt`）；观测行 [observationLine] 只拼文本，不产生新日志。
+ *
+ * `nav.currentBackStack` 标了 `RestrictedApi`：模块需要读**整条**回退栈（「回退栈是唯一事实来源」），
+ * 而 Navigation 的公开面只给当前项与可见项（都不够），因此本文件逐个函数声明式抑制。
  */
+internal class BrowseNavigation(
+    private val nav: NavHostController,
+    private val history: BrowseHistory,
+) {
+    /** 当前浏览路径（回退栈里的浏览层，栈底 → 栈顶）：浏览历史只是它的镜像 */
+    fun path(): List<BrowseLocation> = browseLayersOnStack(nav)
+
+    /** 落位：把这一层记为「上次停留的位置」，并把整条路径一起落盘（路径取自回退栈） */
+    fun land(location: BrowseLocation) = recordBrowsePosition(nav, history, location)
+
+    /** 进入：用户点条目 / 点连接驱动的浏览层导航 */
+    fun enter(
+        location: BrowseLocation,
+        anchor: BrowseLocation? = null,
+        forwardEntryResets: ForwardEntryScrollResets? = null,
+        entersFromOutside: Boolean = false,
+    ) = navigateToBrowseLocation(nav, history, location, anchor, forwardEntryResets, entersFromOutside)
+
+    /** 返回：浏览页是否接管这一次返回（判据全部取自实际回退栈） */
+    fun interceptsBack(): Boolean = browseBackInterception(nav, history)
+
+    /** 返回：这一次返回会落到的那一层（不是浏览层时为 null） */
+    fun popTargetLayer(): BrowseLocation? = popTargetBrowseLayer(nav)
+
+    /** 返回：照浏览历史后退一层 */
+    fun back() {
+        history.goBack()
+        nav.popBackStack()
+    }
+
+    /** 顶层：抽屉顶层入口（首页 / 书柜 / 设置），压在当前界面之上 */
+    fun openTopLevel(route: String) = navigateTopLevel(nav, route)
+
+    /** 顶层：顶层落点的写点（记 / 清 / 不动三态） */
+    fun recordTopLevel(route: String?) = recordTopLevelForRoute(route, nav)
+
+    /** 顶层：抽屉「阅读器」入口 */
+    fun openReaderFromDrawer(last: LastRead) = openReaderFromDrawer(nav, history, last)
+
+    /**
+     * 启动重建：落浏览层（压首页与压整条链在同一帧里完成）。
+     *
+     * [browsing] = 本次落点（旧记录的 `containerId = null` 指连接起点层）；落点与落盘**路径的首层**
+     * 在这里按同一处判据重写（[withRestoredStartLayer]），两者因此仍满足 [startupBrowsePath] 的「最后一层 = 落点」。
+     *
+     * 返回**真正落下的那一层**（重写后的落点）：滚动位置那份记录按它交回（`BrowseScrollPosition.startupLanding`）。
+     */
+    fun landStartupBrowser(browsing: BrowseLocation, startLayer: BrowseLocation?): BrowseLocation {
+        val target = browsing.withRestoredStartLayer(startLayer)
+        landStartupBrowserLayer(
+            nav = nav,
+            history = history,
+            path = startupBrowsePath(StartupStore.browsingPath().withRestoredStartLayer(startLayer), target),
+        )
+        return target
+    }
+
+    /** 启动重建：落顶层入口（先把上次停在它之下的那段链压在首页之上；旧记录的首层按 [startLayer] 重写） */
+    fun landStartupTopLevel(
+        route: String,
+        chain: List<BrowseLocation>,
+        startLayer: BrowseLocation?,
+    ) = landStartupTopLevel(nav, history, route, chain, startLayer)
+
+    /** 启动重建：阅读器落点之下那段浏览链（只读目录层级，顶层落点不参与；旧记录的首层按 [startLayer] 重写） */
+    fun landStartupReaderPath(connId: Long, startLayer: BrowseLocation?) {
+        val path = StartupStore.lastBrowsing()
+            ?.takeIf { it.connId == connId }
+            ?.let {
+                startupBrowsePath(
+                    StartupStore.browsingPath().withRestoredStartLayer(startLayer),
+                    BrowseLocation(it.connId, it.containerId).withRestoredStartLayer(startLayer),
+                )
+            }
+            .orEmpty()
+        resetHistory(path)
+        pushPath(path)
+    }
+
+    /** 启动重建：冷启动直进阅读器 */
+    fun navigateStartupReader(bookId: String) = navigateStartupReader(nav, bookId)
+
+    /** 启动重建：把「首页」压成栈底并弹掉中转页 */
+    fun pushStartupRootHome() = pushStartupRootHome(nav)
+
+    /** 启动重建：浏览历史重置为这条路径（空路径 = 清空） */
+    fun resetHistory(path: List<BrowseLocation>) = resetBrowseHistoryForStartup(history, path)
+
+    /** 启动重建：把一条路径逐层压到回退栈上（已在栈里的层不重复压） */
+    fun pushPath(path: List<BrowseLocation>) = pushBrowserPath(nav, path)
+
+    /** 启动重建：浏览历史镜像对齐到实际回退栈（幂等，前进栈保留） */
+    fun syncHistory() = syncBrowseHistory(history, nav)
+
+    /** 观测：一行导航观测日志（事件名 + 回退栈深度 / 栈顶路由 / 历史游标） */
+    fun observationLine(event: String): String = navObservationLine(event, nav, history)
+}
+
+/**
+ * 旧落盘记录的首层重写（ADR 0002 决策 7）：升级前的 `containerId = null` 表示「连接起点层那一屏」，
+ * 现在 null 恒指根层——不重写的话，升级后的第一次启动会落到根层（比升级前多一次点击）。
+ *
+ * [startLayer] = 连接的起点层落位（容器 id 与标题，见 `startBrowseLocation`）：来源的 `startLayer()` 非 null 时
+ * 把首层的 null 换成它，落点与升级前一致、标题仍是连接名。为 null（起点层就是根层；非 Komga 来源恒如此）时原样返回。
+ *
+ * 判据只看落盘值，不记版本号：重写后的首层容器非 null，因此转换幂等。
+ */
+internal fun BrowseLocation.withRestoredStartLayer(startLayer: BrowseLocation?): BrowseLocation =
+    if (containerId == null && startLayer != null) startLayer else this
+
+/** 整条落盘路径的同一处重写：只有**首层**参与（后续层在旧口径里也不是 null，见 [withRestoredStartLayer]） */
+internal fun List<BrowseLocation>.withRestoredStartLayer(startLayer: BrowseLocation?): List<BrowseLocation> =
+    if (isEmpty() || startLayer == null) this
+    else listOf(first().withRestoredStartLayer(startLayer)) + drop(1)
 
 /**
  * 启动落地要恢复的浏览路径（纯函数）：落盘路径与本次恢复到的位置**一致**时整条用，
@@ -57,7 +183,7 @@ internal fun startupBrowsePath(persisted: List<BrowseLocation>, target: BrowseLo
  * 历史在已登记的路径上与回退栈里的浏览层保持一致（见 `docs/SPEC.md` 的 UI 骨架条「返回逐级」段，含所列未同步点），
  * 本函数是启动侧**唯一**的重置点（由 [BrowserBackStackSyncTest] 锁定）。
  */
-internal fun resetBrowseHistoryForStartup(history: BrowseHistory, path: List<BrowseLocation>) {
+private fun resetBrowseHistoryForStartup(history: BrowseHistory, path: List<BrowseLocation>) {
     history.clear()
     path.forEach { history.record(it) }
 }
@@ -69,7 +195,7 @@ internal fun resetBrowseHistoryForStartup(history: BrowseHistory, path: List<Bro
  * 历史镜像与回退栈于是不一致，返回决议落到别的层）；抽屉「阅读器」入口传「当前浏览位置」单层时这条也与
  * `launchSingleTop` 同效，但不会像它那样把参数不同的 entry 就地改写。启动重建时栈里只有首页，跳过不会触发。
  */
-internal fun pushBrowserPath(nav: NavHostController, path: List<BrowseLocation>) {
+private fun pushBrowserPath(nav: NavHostController, path: List<BrowseLocation>) {
     path.forEach { level ->
         if (level in browseLayersOnStack(nav)) return@forEach
         // 名字随路由走：启动重建的层也要带名字，否则进程重建后标题退到 id 末段
@@ -90,7 +216,7 @@ internal fun pushBrowserPath(nav: NavHostController, path: List<BrowseLocation>)
  * 不对应时「位置」与「路径最后一层」会分家，启动侧 [startupBrowsePath] 的判据不成立→只恢复一层→返回直接回首页
  * （号称修好、设备上仍复现的那条）。路径现在只有一个来源：回退栈。
  */
-internal fun recordBrowsePosition(nav: NavHostController, history: BrowseHistory, location: BrowseLocation) {
+private fun recordBrowsePosition(nav: NavHostController, history: BrowseHistory, location: BrowseLocation) {
     syncBrowseHistory(history, nav)
     StartupStore.recordBrowsePosition(
         LastBrowsing(location.connId, location.containerId),
@@ -103,7 +229,7 @@ internal fun recordBrowsePosition(nav: NavHostController, history: BrowseHistory
  * 浏览历史只是它的镜像（[syncBrowseHistory]）。不读历史侧的任何值。
  */
 @SuppressLint("RestrictedApi")
-internal fun browseLayersOnStack(nav: NavHostController): List<BrowseLocation> =
+private fun browseLayersOnStack(nav: NavHostController): List<BrowseLocation> =
     nav.currentBackStack.value.mapNotNull { browseLocationOf(it) }
 
 /**
@@ -114,7 +240,7 @@ internal fun browseLayersOnStack(nav: NavHostController): List<BrowseLocation> =
  * 修法不是让两边各自记好（记不住的场合在设备上确实发生），而是让**回退栈成为唯一事实来源**：
  * 每次浏览层变化（导航、显示、重建）都按栈重建镜像，历史侧没有独立记录动作可漂移。
  */
-internal fun syncBrowseHistory(history: BrowseHistory, nav: NavHostController) {
+private fun syncBrowseHistory(history: BrowseHistory, nav: NavHostController) {
     history.syncPath(browseLayersOnStack(nav))
 }
 
@@ -159,7 +285,7 @@ internal fun browseLocationOf(entry: NavBackStackEntry?): BrowseLocation? {
  * 镜像同步本身（浏览页显示/返回后）不清它，鼠标前进侧键因此仍能用（spec 故事 37）。
  */
 @SuppressLint("RestrictedApi")
-internal fun navigateToBrowseLocation(
+private fun navigateToBrowseLocation(
     nav: NavHostController,
     history: BrowseHistory,
     location: BrowseLocation,
@@ -291,7 +417,7 @@ private fun popAbove(nav: NavHostController, index: Int) {
  * 被弹出来的浏览页显示时按栈重建镜像（[syncBrowseHistory]），漂移因此最多影响一次返回、不会弹到错误层级。
  */
 @SuppressLint("RestrictedApi")
-internal fun browseBackInterception(nav: NavHostController, history: BrowseHistory): Boolean {
+private fun browseBackInterception(nav: NavHostController, history: BrowseHistory): Boolean {
     val stack = nav.currentBackStack.value
     val layers = browseLayersOnStack(nav)
     if (layers.size < 2) return false
@@ -306,7 +432,7 @@ internal fun browseBackInterception(nav: NavHostController, history: BrowseHisto
  * 浏览页接管的返回一定落到它（判据同源：`browseBackInterception` 要求栈顶下面那一条就是历史里那一层）。
  */
 @SuppressLint("RestrictedApi")
-internal fun popTargetBrowseLayer(nav: NavHostController): BrowseLocation? {
+private fun popTargetBrowseLayer(nav: NavHostController): BrowseLocation? {
     val stack = nav.currentBackStack.value
     if (stack.size < 2) return null
     return browseLocationOf(stack[stack.size - 2])
@@ -352,7 +478,7 @@ internal val DRAWER_TOP_LEVEL_ROUTES = TOP_LEVEL_ROUTES.keys
  * 历史与回退栈里的浏览层因此仍一一对应（由 [BrowserBackStackSyncTest] 锁定）。
  */
 @SuppressLint("RestrictedApi")
-internal fun navigateTopLevel(nav: NavHostController, route: String) {
+private fun navigateTopLevel(nav: NavHostController, route: String) {
     val stack = nav.currentBackStack.value
     val start = drawerRegionStart(stack)
     val existing = stack.indices.lastOrNull { it >= start && stack[it].destination.route == route }
@@ -388,7 +514,7 @@ private fun drawerRegionStart(stack: List<NavBackStackEntry>): Int {
  * 根首页（栈底）与浏览层都不动，因此历史无需同步。
  */
 @SuppressLint("RestrictedApi")
-internal fun revealBrowsingLayerBelowTopLevelEntries(nav: NavHostController) {
+private fun revealBrowsingLayerBelowTopLevelEntries(nav: NavHostController) {
     val stack = nav.currentBackStack.value
     val anchor = stack.indexOfLast { it.destination.route !in DRAWER_TOP_LEVEL_ROUTES }
     if (anchor < 0 || stack[anchor].destination.route != Routes.BROWSER) return
@@ -406,7 +532,7 @@ internal fun revealBrowsingLayerBelowTopLevelEntries(nav: NavHostController) {
  *   启动侧是 `launchSingleTop`——落地只在栈顶是中转页时跑，那时栈里不可能已有阅读器 entry，两者等价。
  * 两者都走 [pushBrowserPath]（已在栈顶的那一层不重复压），压浏览层的形状因此只有一处。
  */
-internal fun openReaderFromDrawer(nav: NavHostController, history: BrowseHistory, last: LastRead) {
+private fun openReaderFromDrawer(nav: NavHostController, history: BrowseHistory, last: LastRead) {
     revealBrowsingLayerBelowTopLevelEntries(nav)
     history.current?.takeIf { it.connId == last.connId }?.let { pushBrowserPath(nav, listOf(it)) }
     nav.navigate(Routes.reader(last.bookId), newReaderNavOptions())
@@ -418,7 +544,7 @@ internal fun openReaderFromDrawer(nav: NavHostController, history: BrowseHistory
  * `resetBrowseHistoryForStartup` + `pushBrowserPath` 在导航之前），因此这一屏的旧屏是刚落地的**浏览层**，
  * 滑动时它原地静止当背景（列一次目录 ~50ms，这种量级不会露「加载中」——门槛 500ms）。
  */
-internal fun navigateStartupReader(nav: NavHostController, bookId: String) {
+private fun navigateStartupReader(nav: NavHostController, bookId: String) {
     nav.navigate(Routes.reader(bookId)) { launchSingleTop = true }
 }
 
@@ -428,7 +554,7 @@ internal fun navigateStartupReader(nav: NavHostController, bookId: String) {
  * `adb shell setprop log.tag.ComicViewerPerf DEBUG` 后 `adb logcat -s ComicViewerPerf`。
  */
 @SuppressLint("RestrictedApi")
-internal fun navObservation(nav: NavHostController, history: BrowseHistory): String {
+private fun navObservation(nav: NavHostController, history: BrowseHistory): String {
     val cursor = history.current?.let { "${it.connId}/${it.containerId}" } ?: "null"
     return "route=${nav.currentDestination?.route} depth=${nav.currentBackStack.value.size} " +
         "historyCurrent=$cursor historyCanGoBack=${history.canGoBack}"
@@ -466,7 +592,7 @@ internal object NavEvent {
 }
 
 /** 一行导航观测日志（事件名 + [navObservation]）。事件名与字段名由 [NavObservationTest] 锁定。 */
-internal fun navObservationLine(event: String, nav: NavHostController, history: BrowseHistory): String =
+private fun navObservationLine(event: String, nav: NavHostController, history: BrowseHistory): String =
     "$event ${navObservation(nav, history)}"
 
 /**
@@ -546,7 +672,7 @@ internal fun topLevelRecordFor(route: String?): TopLevelRecord? = when {
  * 它与 [StartupStore.browsingPath] 的写点无关：那份是「上次停留的浏览路径」，
  * 用户在浏览层退回首页后它仍留着旧值，不能拿来当这条链用，见 [StartupStore.topLevelBrowseChain]。
  */
-internal fun recordTopLevelForRoute(route: String?, nav: NavHostController) {
+private fun recordTopLevelForRoute(route: String?, nav: NavHostController) {
     when (val record = topLevelRecordFor(route)) {
         is TopLevelRecord.At -> {
             StartupStore.recordTopLevel(record.top)
@@ -578,11 +704,16 @@ internal fun topLevelRouteOf(target: StartupTarget): String? = when (target) {
  * 链重建出来的就是浏览页，不备来源的话随后点抽屉「阅读器」会命中 `currentSource == null` 守卫、弹
  * 「请先选择一个来源」。来源与连接 id 必须**一起**落槽（见 [SessionState.adopt] 的 KDoc）。
  * 建不起来源不阻断（浏览页会按路由 connId 自行解析并显示重试）；会话级实例因此跨页面存活。
+ * 返回值 = 备好的来源（起点层要从它取），建不起来源时为 `null`。
  */
-internal suspend fun adoptSessionSourceForBrowseChain(session: SessionState, conn: ConnectionEntity, connId: Long) {
+internal suspend fun adoptSessionSourceForBrowseChain(
+    session: SessionState,
+    conn: ConnectionEntity,
+    connId: Long,
+): Source? =
     catchingNonCancellation { withContext(Dispatchers.IO) { session.browsingSourceFor(conn) } }
         .onSuccess { session.adopt(it, connId) }
-}
+        .getOrNull()
 
 /**
  * 顶层落点之下那段链能不能用（纯函数）：链为空时原样返回（本次落点下面本来就没有浏览层）。
@@ -661,7 +792,7 @@ internal fun browseChainBelowTopLevel(
  * `launchSingleTop`：补跑时首页已在栈顶也不再叠第二层；`popUpTo(STARTUP){inclusive}`：中转页不进返回链。
  * 启动落地的兜底分支（`onFailure` 落首页）也走这一处 —— 仓内「压启动栈底」只剩这一份 navigate。
  */
-internal fun pushStartupRootHome(nav: NavHostController) {
+private fun pushStartupRootHome(nav: NavHostController) {
     nav.navigate(Routes.HOME) {
         popUpTo(Routes.STARTUP) { inclusive = true }
         launchSingleTop = true
@@ -679,7 +810,7 @@ internal fun pushStartupRootHome(nav: NavHostController) {
  *
  * 顺序不变：先压首页再压链（返回语义）。
  */
-internal fun landStartupBrowserLayer(
+private fun landStartupBrowserLayer(
     nav: NavHostController,
     history: BrowseHistory,
     path: List<BrowseLocation>,
@@ -697,18 +828,24 @@ internal fun landStartupBrowserLayer(
  * 链走完才回到栈底那个根首页，首页再返回才退出 APP。
  * [chain] 为空（旧数据没有这份记录、或本次落点不是上次停的那条顶层路由）时与改前口径逐字一致：
  * 首页不导航（它已是栈底），书柜/设置压一层。
+ *
+ * [startLayer]：链的首层是旧记录（containerId = null 表示「连接起点层那一屏」）时按它重写
+ * （判据与落浏览层同一处，见 [withRestoredStartLayer]）——不重写的话，升级后从这条顶层路由返回会落到根层，
+ * 比升级前多一次返回。历史重置与压栈用同一条重写后的链，两者因此仍逐层对应。
  */
-internal fun landStartupTopLevel(
+private fun landStartupTopLevel(
     nav: NavHostController,
     history: BrowseHistory,
     route: String,
     chain: List<BrowseLocation>,
+    startLayer: BrowseLocation?,
 ) {
-    resetBrowseHistoryForStartup(history, chain)
-    pushBrowserPath(nav, chain)
+    val path = chain.withRestoredStartLayer(startLayer)
+    resetBrowseHistoryForStartup(history, path)
+    pushBrowserPath(nav, path)
     // 首页且链为空：它就是栈底，绝不再压第二层（改前口径）；有链时压一层，
     // 复现「抽屉压在链之上的那个首页」（与线上回退栈同形，不额外多叠）
-    if (chain.isNotEmpty() || route != Routes.HOME) nav.navigate(route) { launchSingleTop = true }
+    if (path.isNotEmpty() || route != Routes.HOME) nav.navigate(route) { launchSingleTop = true }
 }
 
 /**
@@ -723,6 +860,12 @@ internal data class StartupReadOutcome(
      * （首页本就是栈底 / 旧数据没有这份记录 / 本次落点不是上次停的那条顶层路由）。
      */
     val chain: List<BrowseLocation> = emptyList(),
+    /**
+     * 旧落盘记录恢复时首层要换成的那一层（连接的起点层：容器 id + 标题）；`null` = 不改写
+     * （起点层就是根层 / 来源还没就绪 / 非 Komga 来源，见 [withRestoredStartLayer]）。
+     * 落到浏览层与落在顶层入口之下那条链共用这一份（两处首层同一判据）。
+     */
+    val startLayer: BrowseLocation? = null,
 )
 
 /** 回落提示（AC「给中文提示」）：只说发生了什么、现在在哪；不出现异常原文、路径或 id */
@@ -733,12 +876,12 @@ private const val NOTICE_BACK_TO_HOME = "上次阅读的书已不是一个可读
  * 启动还原「上次阅读的书」前的可读性判定（由 [StartupReadFallbackTest] 锁定）。
  *
  * 为什么需要：把「本层有子目录/压缩包」的目录由书改判为容器——**上一版落盘的** `lastRead.bookId`
- * 完全可能正指向这样一个目录（或已被删除/改名的文件）。旧路径直接把它当书打开：`openBook` 抛
- * `IllegalArgumentException`，文本形如「不是一本书：<本机绝对路径>」，界面把这行原文显示给用户，
- * 人还停在阅读器里没有下一步。因此在**导航之前**先试开一次：
+ * 完全可能正指向这样一个目录（或已被删除/改名的文件）。旧路径直接把它当书打开，失败文本形如
+ * 「不是一本书：<本机绝对路径>」，界面把这行原文显示给用户，人还停在阅读器里没有下一步。
+ * 因此在**导航之前**先试开一次：
  * - 能开 → 照旧进阅读器。**0 页的书也算能开**（空/坏压缩包是书，件内确实没有图片）——界面按
  *   `pageCount == 0` 显示中文空态，不在这里拦；
- * - 抛 [IllegalArgumentException]（不是书 / 越界：目录已被改判为容器、文件已删）→ **回落到浏览层**：
+ * - 得 [BookOpenResult.NotABook]（不是书 / 越界：目录已被改判为容器、文件已删）→ **回落到浏览层**：
  *   优先「上次停留的位置」（与阅读器入口一致：阅读器下面本来就压着它），没有可用位置就用这个 id 自己
  *   ——AC 场景里它正是那个「已变成容器的目录」，点开就是它的条目列表（只有它现在真能当容器列出来时才用它，
  *   否则回落到首页：把一个列不出来的层交给浏览页，只会再报一次错）；
@@ -751,8 +894,8 @@ private const val NOTICE_BACK_TO_HOME = "上次阅读的书已不是一个可读
  * 线程语义：**本接缝自己把来源调用切到 [Dispatchers.IO]**（调用方在启动 effect 的 Main 上）。
  * 仓库的通常规范是「调用方负责切 IO」（如 `ListComposition`），但这里是启动准备层的内部步骤、
  * 且两个调用都是可能阻塞的来源 I/O（本地 = provider IPC、SMB/WebDAV = 同步 socket、Komga = 同步 HTTP）——
- * 不切就会在主线程抛 `NetworkOnMainThreadException`，而它**不是** `IllegalArgumentException`，
- * 于是上面的回落判定在网络来源上会静默失效。切在接缝内而不是调用点，同时保证任何调用方都安全。
+ * 不切就会在主线程抛 `NetworkOnMainThreadException`——异常不是 [BookOpenResult.NotABook]，上面的回落判定
+ * 因此不触发（网络来源的「不是书」不会被识别）。切在接缝内而不是调用点，同时保证任何调用方都安全。
  * 取消语义不变：`withContext` 内的 [catchingNonCancellation] 把 `CancellationException` 原样抛出。
  *
  * 代价：多一次 `openBook`（回落路径上再多一次 `listEntries`）。压缩包包内条目按 id+mtime 有会话级缓存，
@@ -764,10 +907,8 @@ internal suspend fun resolveStartupRead(
     lastBrowsing: LastBrowsing?,
 ): StartupReadOutcome {
     val attempt = withContext(Dispatchers.IO) { catchingNonCancellation { source.openBook(lastRead.bookId) } }
-    if (attempt.isSuccess) return StartupReadOutcome(StartupTarget.OpenReader(lastRead))
-    val failure = attempt.exceptionOrNull()
-    // 只有「不是一本书」才回落（判据只有一处：[isNotABook]）：暂时性失败照旧交给阅读器的重试界面
-    if (failure == null || !isNotABook(failure)) return StartupReadOutcome(StartupTarget.OpenReader(lastRead))
+    // 只有「不是一本书」才回落（判据只有一处：结果类型）：暂时性失败照旧交给阅读器的重试界面
+    if (attempt.getOrNull() !is BookOpenResult.NotABook) return StartupReadOutcome(StartupTarget.OpenReader(lastRead))
     lastBrowsing?.takeIf { it.connId == lastRead.connId }
         ?.let { return StartupReadOutcome(StartupTarget.OpenBrowser(it), NOTICE_BACK_TO_BROWSING) }
     // 没有可用的浏览位置：只有这个 id 现在真能列出来（= 它已变成一个容器）才拿它当落点

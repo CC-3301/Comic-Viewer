@@ -530,7 +530,7 @@ class BrowseScrollPositionTest {
         val deep = BrowseScrollLayer(7L, "dir-deep")
         val generation = resetKey()
         val position = position(MemoryStorage(BrowseScrollPositionRecord(deep, index = 600)))
-        // 启动链（`AppNav` 落浏览层那一支）在导航前把已定的落地层交回 store
+        // 启动链（`AppNav` 落浏览层那一支）在落浏览层之后、同一段不挂起代码里把已定的落地层交回 store
         position.startupLanding(deep)
 
         assertEquals("退化落到记录那一层：恢复原位置", 600, position.enter(deep, generation, firstFrameItemCount = 800).index)

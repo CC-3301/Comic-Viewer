@@ -49,16 +49,16 @@ class BrowseHistory(private val limit: Int = 50) {
     /**
      * 当前路径（栈底 → 当前层）：会话结束（Activity finish）时落盘，重启后按它逐级重建返回路径。
      * 前进栈里的位置不在路径里——它不在回退栈上，也不是用户现在所处的位置。
-     * 本栈是**回退栈里浏览层的镜像**，由 `AppNav.syncBrowseHistory` 重建。
+     * 本栈是**回退栈里浏览层的镜像**，由 `ui/nav/BrowseNavigation.kt` 的 `syncHistory` 重建。
      */
     fun path(): List<BrowseLocation> = backStack.toList()
 
     /**
      * 把回退部分换成 [path]（栈底 → 栈顶）：浏览历史不再是「谁导航谁记一笔」的独立结构，
-     * 而是**回退栈里实际浏览层**的镜像——唯一的事实来源是回退栈（`AppNav.browseLayersOnStack`）。
+     * 而是**回退栈里实际浏览层**的镜像——唯一的事实来源是回退栈（`ui/nav/BrowseNavigation.kt` 的 `path`）。
      *
      * 前进栈（鼠标前进侧键）**保留**：它记的是回退栈上已经被弹掉的位置，与回退部分无关；
-     * 会话切换那类要作废前进栈的场合由 [clear] 负责（`resetBrowseHistoryForStartup` 先清再写）。
+     * 会话切换那类要作废前进栈的场合由 [clear] 负责（`BrowseNavigation.resetHistory` 先清再写）。
      */
     fun syncPath(path: List<BrowseLocation>) {
         if (path == backStack.toList()) return

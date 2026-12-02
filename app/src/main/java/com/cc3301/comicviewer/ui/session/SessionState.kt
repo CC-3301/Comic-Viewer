@@ -178,7 +178,7 @@ class SessionState(
 
     /**
      * 会话槽位里**已解析**的浏览来源：只在槽位命中该连接时返回，**不新建实例**。
-     * 界面用它拿标题与路径菜单（[Source.cachedTopLevelEntries] 背后就是它）；
+     * 界面用它拿标题与路径菜单（[Source.cachedRootListing] 背后就是它）；
      * **列表内容不靠它**：进目录要的是列完目录之后的新列表（`docs/spec/browsing.md`「进目录的单段式取数」）。
      * 本方法不读盘（组合期调用），因此不让主线程做文件 IO。
      */
@@ -222,7 +222,7 @@ class SessionState(
      * 落盘列表快照有意不清——退出 APP 再进来仍要命中（连接级清理由窄根负责）。
      * 回退栈随 Activity 一并销毁，而**只有真正退出（Activity finish）才算会话结束**（旋转这类非 finish 的重建
      * 保留历史，「旋转后按返回回到上一层」靠的就是它）——会话结束必须清 [browseHistory]，否则下一会话会把恢复到的位置
-     * record 到上一会话的旧历史栈上，浏览页的返回处理器（返回决议 `browseBackInterception`）落到一个**不在回退栈上**的层级：
+     * record 到上一会话的旧历史栈上，浏览页的返回处理器（返回决议 `BrowseNavigation.interceptsBack`）落到一个**不在回退栈上**的层级：
      * 界面被弹回首页、再按一次真的退出 APP（见 `BrowserBackStackSyncTest`）。本方法是历史与回退栈的会话级同步点之一，
      * 完整同步路径与已知未同步点见 `docs/SPEC.md` 的 UI 骨架条「返回逐级」。
      *

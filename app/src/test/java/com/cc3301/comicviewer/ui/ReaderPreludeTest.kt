@@ -1,6 +1,8 @@
 package com.cc3301.comicviewer.ui
 
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookLanding
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.BookOpening
 import com.cc3301.comicviewer.core.source.DocumentTreeSource
 import com.cc3301.comicviewer.core.source.FakeTreeBackend
@@ -11,7 +13,7 @@ import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.fakeDir
 import com.cc3301.comicviewer.core.source.fakeFile
 import androidx.test.core.app.ApplicationProvider
-import com.cc3301.comicviewer.core.source.openBookAtLanding
+import com.cc3301.comicviewer.core.source.openedLanding
 import com.cc3301.comicviewer.ui.session.OpenBookRequests
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -99,7 +101,7 @@ class ReaderPreludeTest {
 
         val opening = preloadReaderOpening(src, "root", alwaysFirstPage = false, targetWidthPx = 1080) { handle, index, width ->
             decoded += Triple(handle.id, index, width)
-        }
+        }!!
 
         assertEquals("落点是这本书自己的进度", 2, opening.startIndex)
         assertEquals("前置句柄就是这本书的", "root", opening.handle.id)
@@ -169,7 +171,7 @@ class ReaderPreludeTest {
         val opening = preloadReaderOpening(src, "root", alwaysFirstPage = true, targetWidthPx = 1080) { _, index, _ ->
             attempts += index
             if (index >= 1) throw IllegalStateException("来源在解码这一步断了")
-        }
+        }!!
 
         assertEquals("第 2 页失败后不再试第 3 页（同一本书后续页多半同样失败）", listOf(0, 1), attempts)
         assertEquals("打开成功即前置有效（解码失败只吞掉，不把人留在书柜页）", 3, opening.handle.pageCount)
@@ -214,7 +216,7 @@ class ReaderPreludeTest {
         // B 的阅读页会取走 A 的句柄（页数/正文来自另一个库）。
         val src = source()
         val prelude = ReaderPrelude()
-        val opening = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val opening = openedLanding(src, "root", alwaysFirstPage = false)
         prelude.deliver(connId = 1, bookId = "root", opening)
 
         assertNull("另一连接的同 id 书不得取走", prelude.take(connId = 2, bookId = "root"))
@@ -225,7 +227,7 @@ class ReaderPreludeTest {
     fun `前置只兑现一次`() = runTest {
         val src = source()
         val prelude = ReaderPrelude()
-        prelude.deliver(connId = 1, bookId = "root", openBookAtLanding(src, "root", alwaysFirstPage = false))
+        prelude.deliver(connId = 1, bookId = "root", openedLanding(src, "root", alwaysFirstPage = false))
 
         assertNotNull("第一次取到", prelude.take(connId = 1, bookId = "root"))
         assertNull("取走即清槽：同一次打开只兑现一次", prelude.take(connId = 1, bookId = "root"))
@@ -235,7 +237,7 @@ class ReaderPreludeTest {
     fun `别的书的前置不认 也不清槽`() = runTest {
         val src = source()
         val prelude = ReaderPrelude()
-        prelude.deliver(connId = 1, bookId = "root", openBookAtLanding(src, "root", alwaysFirstPage = false))
+        prelude.deliver(connId = 1, bookId = "root", openedLanding(src, "root", alwaysFirstPage = false))
 
         assertNull("导航参数与槽位错配时不把 A 的句柄交给 B", prelude.take(connId = 1, bookId = "root/a"))
         assertNotNull("错配的取用不清槽，本主儿仍能取到", prelude.take(connId = 1, bookId = "root"))
@@ -248,7 +250,7 @@ class ReaderPreludeTest {
         // 顺序：**先导航**（点击那一帧，滑入立刻开始），前置工作随后跑完才交句柄——
         // 次序本身是这条用例的承重点（旧序是「先交句柄再放行」，改序后事件次序反转）。
         val src = source()
-        val opening = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val opening = openedLanding(src, "root", alwaysFirstPage = false)
         val events = mutableListOf<String>()
         var ready: BookOpening? = null
 
@@ -407,7 +409,8 @@ class ReaderPreludeTest {
      * 只把「打开书 / 读进度」两条换成纯实现（前置要的落点就从这两条来），其余照旧委托给真实来源。
      */
     private class SchedulerBoundSource(delegate: Source, private val pageCount: Int = 3) : Source by delegate {
-        override suspend fun openBook(bookId: String): BookHandle = SchedulerBoundHandle(bookId, pageCount)
+        override suspend fun openBook(bookId: String): BookOpenResult =
+            BookOpenResult.Opened(SchedulerBoundHandle(bookId, pageCount))
 
         override suspend fun readProgress(bookId: String): ReadingProgress? = null
     }
@@ -539,7 +542,7 @@ class ReaderPreludeTest {
         // 否则落点回退到旧页、随后 savePage 把旧页写回进度。拿掉世代判据即红（那时 take 命中的正是它）。
         val src = source()
         val prelude = ReaderPrelude()
-        val stale = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val stale = openedLanding(src, "root", alwaysFirstPage = false)
         val firstOpen = prelude.begin(1, "root") // 第一次点开这本书
         prelude.put(1, "root", firstOpen, stale) // 前置姗姗来迟：阅读页 1.5s 后已兜底自己开了书
 
@@ -557,7 +560,7 @@ class ReaderPreludeTest {
         // 拿掉退役判据（`takeReaderPreludeForOpen` 到点时的 `retire`）即红。
         val src = source()
         val prelude = ReaderPrelude()
-        val entry = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val entry = openedLanding(src, "root", alwaysFirstPage = false)
         val generation = prelude.begin(1, "root") // 点书 A：前置开始跑（慢来源）
 
         assertNull(
@@ -578,7 +581,7 @@ class ReaderPreludeTest {
         val src = source()
         val prelude = ReaderPrelude()
 
-        val entry = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val entry = openedLanding(src, "root", alwaysFirstPage = false)
         val stale = prelude.begin(1, "root") // 第一次点开
         prelude.begin(1, "root") // 用户又点了一次（新请求）
         prelude.put(1, "root", stale, entry) // 旧那次的前置姗姗来迟
@@ -602,7 +605,7 @@ class ReaderPreludeTest {
         val src = source()
         val prelude = ReaderPrelude()
 
-        val entry = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val entry = openedLanding(src, "root", alwaysFirstPage = false)
         repeat(40) {
             val generation = prelude.begin(1, "root")
             val putter = launch(Dispatchers.IO) { prelude.put(1, "root", generation, entry) }
@@ -674,7 +677,7 @@ class ReaderPreludeTest {
     fun `停在等待上的阅读页按状态转移逐个醒来 每一步都不耗尽上限`() = runTest {
         val src = source()
 
-        val entry = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val entry = openedLanding(src, "root", alwaysFirstPage = false)
         assertSame("到货（put）：交出这一份", entry, readPreludeAfterTransition(
             afterWake = { prelude -> assertNull("只兑现一次：交出去即清槽", prelude.take(1, "root")) },
         ) { prelude, generation ->
@@ -698,8 +701,8 @@ class ReaderPreludeTest {
         val src = source()
         val prelude = ReaderPrelude()
         // 两份到货是**不同实例**：交出被顶替那份时这条断言会红
-        val staleEntry = openBookAtLanding(src, "root", alwaysFirstPage = false)
-        val currentEntry = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val staleEntry = openedLanding(src, "root", alwaysFirstPage = false)
+        val currentEntry = openedLanding(src, "root", alwaysFirstPage = false)
         val stale = prelude.begin(1, "root")
         val awaiting = async { prelude.await(1, "root", timeoutMillis = PRELUDE_TIMEOUT_MILLIS) }
         runCurrent() // 停在信号上
@@ -719,7 +722,7 @@ class ReaderPreludeTest {
         // 命中时一步都不等；已被取走的那份（阅读页重建后再取）也立即返回 null，不耗满 1.5s。
         val src = source()
         val prelude = ReaderPrelude()
-        val entry = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val entry = openedLanding(src, "root", alwaysFirstPage = false)
         prelude.deliver(connId = 1, bookId = "root", entry)
 
         assertSame("槽里有最新前置 ⇒ 立即交出", entry, prelude.await(1, "root", timeoutMillis = PRELUDE_TIMEOUT_MILLIS))
@@ -733,7 +736,7 @@ class ReaderPreludeTest {
         // 「在飞」，这次打开本身没被作废 ⇒ 工作侧若仍带着这个世代号到货，照旧入槽；
         // `retire`（阅读页已决定自己开书）才是把这次打开整个作废 ⇒ 之后的到货不得入槽。
         val src = source()
-        val entry = openBookAtLanding(src, "root", alwaysFirstPage = false)
+        val entry = openedLanding(src, "root", alwaysFirstPage = false)
 
         val ended = ReaderPrelude()
         val endedGeneration = ended.begin(1, "root")
@@ -757,12 +760,12 @@ class ReaderPreludeTest {
         val base = source()
         var openCalls = 0
         val counting = object : Source by base {
-            override suspend fun openBook(bookId: String): BookHandle {
+            override suspend fun openBook(bookId: String): BookOpenResult {
                 openCalls++
                 return base.openBook(bookId)
             }
         }
-        val carried = openBookAtLanding(base, "root", alwaysFirstPage = false)
+        val carried = openedLanding(base, "root", alwaysFirstPage = false)
 
         val landed = openReaderForLanding(
             requests = requests,
@@ -773,7 +776,7 @@ class ReaderPreludeTest {
             taken = carried,
         )
 
-        assertSame("交回来的就是组合期那一份（首帧命中解码缓存的来源）", carried, landed)
+        assertSame("交回来的就是组合期那一份（首帧命中解码缓存的来源）", carried, (landed as BookLanding.Opened).opening)
         assertEquals("有前置就不再开一次书", 0, openCalls)
     }
 
@@ -792,7 +795,7 @@ class ReaderPreludeTest {
             bookId = "root",
         )
 
-        assertEquals("兜底自己开书，落点按当下的判据（第 1 页）", 0, landed.startIndex)
+        assertEquals("兜底自己开书，落点按当下的判据（第 1 页）", 0, (landed as BookLanding.Opened).opening.startIndex)
         assertEquals("落地不写进度（写点只在阅读页）", 2, store.read("root")?.pageIndex)
         assertFalse("本入口在开书前领了一个更新的票号（旧票号不再是最新）", requests.isLatestLanding(before))
     }
@@ -806,7 +809,7 @@ class ReaderPreludeTest {
         val before = requests.issueLanding()
         var latestDuringOpen: Boolean? = null
         val probe = object : Source by base {
-            override suspend fun openBook(bookId: String): BookHandle {
+            override suspend fun openBook(bookId: String): BookOpenResult {
                 latestDuringOpen = requests.isLatestLanding(before)
                 return base.openBook(bookId)
             }

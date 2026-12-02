@@ -4,7 +4,8 @@ import android.content.Context
 import androidx.navigation.NavHostController
 import androidx.test.core.app.ApplicationProvider
 import com.cc3301.comicviewer.core.nav.BrowseLocation
-import com.cc3301.comicviewer.ui.nav.recordTopLevelForRoute
+import com.cc3301.comicviewer.core.nav.BrowseHistory
+import com.cc3301.comicviewer.ui.nav.BrowseNavigation
 import com.cc3301.comicviewer.core.nav.LastBrowsing
 import com.cc3301.comicviewer.core.nav.LastRead
 import com.cc3301.comicviewer.core.nav.LastTopLevel
@@ -60,10 +61,13 @@ class StartupStoreTest {
         context.getSharedPreferences(AppSettings.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    /** 生产写点 [recordTopLevelForRoute] 需要的回退栈（它同时落盘「顶层落点之下的浏览链」） */
+    /** 生产写点 [BrowseNavigation.recordTopLevel] 需要的回退栈（它同时落盘「顶层落点之下的浏览链」） */
     private fun nav(): NavHostController = navHostWith(
         listOf(Routes.HOME, Routes.BOOKSHELF, Routes.SETTINGS, Routes.BROWSER),
     )
+
+    /** 生产里由组合根建的浏览导航模块：本类只用顶层落点写点，历史不参与 */
+    private fun browser(nav: NavHostController) = BrowseNavigation(nav, BrowseHistory())
 
     @Test
     fun `无记录时状态为空 判定退化首页`() {
@@ -285,7 +289,7 @@ class StartupStoreTest {
         StartupStore.recordTopLevel(LastTopLevel.HOME)
 
         // 生产写点（AppNav 的 LaunchedEffect(currentRoute) 调的就是它）
-        recordTopLevelForRoute(Routes.READER, nav())
+        browser(nav()).recordTopLevel(Routes.READER)
 
         assertNull("进阅读器必须清掉顶层落点记录", StartupStore.lastTopLevel())
         assertEquals(LastBrowsing(7, "dir-old"), StartupStore.lastBrowsing())
@@ -310,18 +314,18 @@ class StartupStoreTest {
     @Test
     fun `生产写点 首页或书柜退出记下该顶层路由 中层界面退出不改动记录`() {
         // At 分支（核心写点：在首页/书柜退出 ⇒ 重启落该顶层路由）
-        // 与 null 分支此前只被纯函数用例经过，没走过生产写点 [recordTopLevelForRoute]。
-        recordTopLevelForRoute(Routes.HOME, nav())
+        // 与 null 分支此前只被纯函数用例经过，没走过生产写点 [BrowseNavigation.recordTopLevel]。
+        browser(nav()).recordTopLevel(Routes.HOME)
         assertEquals(LastTopLevel.HOME, StartupStore.lastTopLevel())
-        recordTopLevelForRoute(Routes.BOOKSHELF, nav())
+        browser(nav()).recordTopLevel(Routes.BOOKSHELF)
         assertEquals(LastTopLevel.BOOKSHELF, StartupStore.lastTopLevel())
 
         // 来源列表这类中层界面：本次不写 ⇒ 记录保持上一次真正停过的顶层路由
-        recordTopLevelForRoute(Routes.LOCAL_ROOTS, nav())
+        browser(nav()).recordTopLevel(Routes.LOCAL_ROOTS)
         assertEquals(LastTopLevel.BOOKSHELF, StartupStore.lastTopLevel())
 
         // 中转页那一帧同样不写（启动判定要读的正是上一会话落下的值，同 readingFlagToRecord 的守卫）
-        recordTopLevelForRoute(Routes.STARTUP, nav())
+        browser(nav()).recordTopLevel(Routes.STARTUP)
         assertEquals(LastTopLevel.BOOKSHELF, StartupStore.lastTopLevel())
     }
 

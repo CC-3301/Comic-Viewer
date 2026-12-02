@@ -55,7 +55,7 @@ fun BookshelfScreen(nav: NavHostController, onOpenDrawer: () -> Unit) {
     var opening by remember { mutableStateOf(false) }
 
     /**
-     * 点柜 = 进该连接的浏览根层。与连接列表入口写的是同一段（[openConnectionRoot]）：
+     * 点柜 = 进该连接的起点层。与连接列表入口写的是同一段（[openConnectionRoot]）：
      * 同一会话来源、同一套浏览历史处理、同一路由；建会话失败与连接列表同款给 Toast。
      */
     fun enter(connectionId: Long) {

@@ -12,7 +12,7 @@ internal const val PAGE_HEAD_BYTES: Int = 64 * 1024
  * 从页文件开头一段字节读宽高比（宽 ÷ 高，由 [PageHeadAspectTest] 锁定）。
  *
  * 只让系统解码器读图头（inJustDecodeBounds），不解整图；读不出宽高（字节不是图片、或截断在图头之前）
- * 返回 null，调用方按 pageDisplayHeightDp 的退路顺序摆页高。
+ * 返回 null，调用方按 pageAspectOf 的退路顺序摆页高。
  */
 internal fun pageHeadAspect(bytes: ByteArray): Float? {
     if (bytes.isEmpty()) return null

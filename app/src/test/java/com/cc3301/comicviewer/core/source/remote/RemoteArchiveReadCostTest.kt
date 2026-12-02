@@ -7,6 +7,7 @@ import com.cc3301.comicviewer.core.source.TransportFailure
 import com.cc3301.comicviewer.core.source.fs.FileBackend
 import com.cc3301.comicviewer.core.source.fs.FsBackend
 import com.cc3301.comicviewer.core.source.fs.FsNode
+import com.cc3301.comicviewer.core.source.openedBook
 import com.cc3301.comicviewer.core.source.smb.SmbException
 import com.cc3301.comicviewer.core.source.smb.asSmbException
 import com.cc3301.comicviewer.core.source.zip.RandomAccessBytes
@@ -46,8 +47,8 @@ class RemoteArchiveReadCostTest {
         val small = RemoteCountingBackend(cbz(entries = 20))
         val big = RemoteCountingBackend(cbz(entries = 300))
 
-        val smallBook = DocumentTreeSource(small, InMemoryProgressStore()).openBook(small.bookId)
-        val bigBook = DocumentTreeSource(big, InMemoryProgressStore()).openBook(big.bookId)
+        val smallBook = openedBook(DocumentTreeSource(small, InMemoryProgressStore()), small.bookId)
+        val bigBook = openedBook(DocumentTreeSource(big, InMemoryProgressStore()), big.bookId)
 
         assertEquals(20, smallBook.pageCount)
         assertEquals(300, bigBook.pageCount)
@@ -71,7 +72,7 @@ class RemoteArchiveReadCostTest {
     @Test
     fun `翻页的长度解析与取字节都不随包内条目数放大`() = runTest {
         val backend = RemoteCountingBackend(cbz(entries = 300))
-        val handle = DocumentTreeSource(backend, InMemoryProgressStore()).openBook(backend.bookId)
+        val handle = openedBook(DocumentTreeSource(backend, InMemoryProgressStore()), backend.bookId)
         backend.reset()
 
         val page = handle.loadPage(0)
@@ -96,7 +97,7 @@ class RemoteArchiveReadCostTest {
         val source = DocumentTreeSource(backend, InMemoryProgressStore(), readDeadlineMs = 200)
 
         try {
-            val thrown = runCatching { source.openBook(backend.bookId) }.exceptionOrNull()
+            val thrown = runCatching { openedBook(source, backend.bookId) }.exceptionOrNull()
 
             assertTrue("超时必须给出可读的中文错误（不是永远等待）：$thrown", thrown is SourceReadTimeoutException)
             assertTrue("文案要能直接展示给用户：$thrown", (thrown?.message ?: "").contains("超时"))
@@ -111,7 +112,7 @@ class RemoteArchiveReadCostTest {
         // 第一次 random access（打开书时的中央目录）正常，第二次（取页）卡死
         val backend = RemoteCountingBackend(cbz(entries = 60), stuck = release, stuckFromCall = 2)
         val source = DocumentTreeSource(backend, InMemoryProgressStore(), readDeadlineMs = 200)
-        val handle = source.openBook(backend.bookId)
+        val handle = openedBook(source, backend.bookId)
 
         try {
             val thrown = runCatching { handle.loadPage(0) }.exceptionOrNull()
@@ -128,7 +129,7 @@ class RemoteArchiveReadCostTest {
         val backend = RemoteCountingBackend(cbz(entries = 60), failing = true)
         val source = DocumentTreeSource(backend, InMemoryProgressStore())
 
-        val thrown = runCatching { source.openBook(backend.bookId) }.exceptionOrNull()
+        val thrown = runCatching { openedBook(source, backend.bookId) }.exceptionOrNull()
 
         assertTrue(
             "压缩包路径必须把传输故障报出来（要么中文错误、要么重试），不能吞成「不是一本书」：" + thrown,

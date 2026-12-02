@@ -37,7 +37,8 @@ private data class AcceptedPointerPosition(val x: Float, val y: Float)
  * - **起点**：还没观测到指针位置时（进阅读器后指针尚未进入正文就停满 3 秒），第一笔观测只作起点、不算移动，
  *   既不恢复指针也不重置计时；此后的位移按死区判据算。
  * - **点击唤醒**：隐藏时的左键或右键按下调用 [onWakeClick]——恢复指针、重新开始计时，返回 true 表示这一整段被消费
- *   （界面据此不执行任何页面行为）；可见时返回 false，点击照常。可见时的点击不重置计时。
+ *   （界面据此不执行任何页面行为），**唤醒段**同时成立；同段的其余通道问 [inWakeSegment]，抬起时 [endWakeSegment] 结束这一段。
+ *   可见时返回 false，点击照常。可见时的点击不重置计时。
  * - **立即恢复**：面板出现 [setPanelPresent]、双击放大 [onDoubleTapZoom]。恢复后重新开始计时；面板全部退场后同样重新计时。
  * - **面板在场时不隐藏**：阅读菜单与跨书条都要用鼠标点，指针在这期间藏起来就点不着了；
  *   这期间落在它们上的触摸也不隐藏。
@@ -62,6 +63,9 @@ internal class PointerAutoHide(
     /** 上一次被承认的指针位置；还没观测到指针位置时为空（起点口径见类注释） */
     private var lastAccepted: AcceptedPointerPosition? = null
 
+    /** 唤醒段是否成立：隐藏时的左键或右键按下那一段，从 [onWakeClick] 返回 true 起、到 [endWakeSegment] 止 */
+    private var wakeSegmentActive = false
+
     /**
      * 喂一次鼠标指针位置（px）：按移动死区判这一次算不算移动，够格才恢复可见并重新计时。
      * @param deadZonePx 移动死区（px）：界面侧把 [POINTER_MOVE_DEAD_ZONE_DP] 按当前密度换算后每次传入
@@ -85,13 +89,22 @@ internal class PointerAutoHide(
     }
 
     /**
-     * 隐藏时的左键或右键按下：恢复指针并重新开始计时。
+     * 隐藏时的左键或右键按下：恢复指针并重新开始计时，唤醒段从这一刻成立。
      * 返回 true = 这一段被消费（按下、按住移动与抬起都不执行页面行为）；可见时返回 false。
      */
     fun onWakeClick(): Boolean {
         if (!hidden) return false
         show()
+        wakeSegmentActive = true
         return true
+    }
+
+    /** 这一次按下是否落在唤醒段里：同段的其余通道（点按、放大平移、鼠标拖动）各问一次，是则整段让位 */
+    fun inWakeSegment(): Boolean = wakeSegmentActive
+
+    /** 唤醒段结束（按下已抬起）：之后的输入不再属于这一段 */
+    fun endWakeSegment() {
+        wakeSegmentActive = false
     }
 
     /** 双击放大：恢复指针并重新开始计时 */

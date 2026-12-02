@@ -201,6 +201,27 @@ class PointerAutoHideTest {
         assertTrue("计时仍从最后一次移动起算", pointer.hidden)
     }
 
+    // --- 唤醒段 ---
+    @Test
+    fun `唤醒段在按下到抬起之间成立 抬起后失效`() {
+        pass(3_000)
+        assertTrue(pointer.onWakeClick())
+        assertTrue("按下之后这一段成立", pointer.inWakeSegment())
+        pointer.endWakeSegment()
+        assertFalse("抬起之后这一段失效", pointer.inWakeSegment())
+    }
+
+    @Test
+    fun `隐藏到可见后不残留唤醒段`() {
+        pass(3_000)
+        assertTrue(pointer.onWakeClick())
+        assertFalse("唤醒后指针可见", pointer.hidden)
+        pointer.endWakeSegment()
+        assertFalse("抬起之后没有残留", pointer.inWakeSegment())
+        assertFalse("可见时的下一次按下照常", pointer.onWakeClick())
+        assertFalse("可见时的按下不进入唤醒段", pointer.inWakeSegment())
+    }
+
     // --- 其他恢复 ---
     @Test
     fun `双击放大恢复并重新计时`() {

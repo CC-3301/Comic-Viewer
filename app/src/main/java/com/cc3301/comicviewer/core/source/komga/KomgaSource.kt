@@ -3,6 +3,7 @@ package com.cc3301.comicviewer.core.source.komga
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
 import com.cc3301.comicviewer.core.order.WindowsNameOrder
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.BrowseEntry
 import com.cc3301.comicviewer.core.source.BrowseEntryPage
 import com.cc3301.comicviewer.core.source.CacheKeys
@@ -17,8 +18,6 @@ import com.cc3301.comicviewer.core.source.ReadingProgress
 import com.cc3301.comicviewer.core.source.SortMode
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.SourceType
-import com.cc3301.comicviewer.core.source.TopLevelEntry
-import com.cc3301.comicviewer.core.source.TopLevelListing
 import com.cc3301.comicviewer.core.source.sliceEntryPage
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
@@ -28,8 +27,8 @@ import kotlinx.coroutines.sync.withLock
  * Komga 来源：四入口（收藏 / 系列 / 书籍 / 阅读过）→ 收藏或系列 → 书 的浏览，
  * 书列表按服务器端排序取回，阅读走 Komga 的按页取图 API。
  *
- * 根容器（`listEntries(null)`）的语义由**连接配置的起始路径**决定（默认 `/` = 四入口），
- * 不再固定是全部系列列表；路径与容器 id 的对应见 [KomgaBrowsePaths] 与 [KomgaIds]。
+ * 根容器（`listEntries(null)`）恒为**四入口**（收藏 / 系列 / 书籍 / 阅读过）；连接的起始路径只决定
+ * **起点层**（[startLayer]：进连接落在哪一层），路径与容器 id 的对应见 [KomgaBrowsePaths] 与 [KomgaIds]。
  *
  * 与文件源的区别：这里不经过 DocumentTreeSource（Komga 没有文件树），
  * 但浏览/阅读的上层（BrowserScreen、ReaderScreen、进度条、阅读菜单）完全复用同一套 [Source] 契约。
@@ -108,9 +107,9 @@ class KomgaSource(
     override val maxPageSize: Int get() = KOMGA_PAGE_SIZE
 
     override suspend fun listEntries(containerId: String?, sort: SortMode): List<BrowseEntry> {
-        // containerId = null 不再固定是「全部系列」：它是**连接起始路径指定的那一层**
-        //（默认 `/` = 四个入口）；显式传入的容器 id 按分类 / 收藏 / 系列三种命名空间分派
-        val listing = if (containerId == null) entriesAtStart(sort) else entriesFor(containerId, sort)
+        // containerId = null 恒是根容器（四入口）；其余容器 id 按分类 / 收藏 / 系列三种命名空间分派。
+        // 连接起始路径只决定起点层（[startLayer]），不进这里
+        val listing = if (containerId == null) categoryEntries() else entriesFor(containerId, sort)
         // 直取档（能按页问服务器的层）的会话内列表按 SPEC「只含第 0 页」：那个键只由 [listEntriesPage]
         // 的直取分支写。整层枚举（反向档，或回退档）的结果若也写进同一键，方向切回正向时首屏会按**整层长度**
         // 取页——8600 本 = ⌈8600/200⌉ ≈ 43 次服务器请求，而不是 1 次（键不含方向，见 [listingCacheKey]）。
@@ -124,44 +123,29 @@ class KomgaSource(
         listedEntries[listingCacheKey(containerId, sort)]
 
     /**
-     * 目录树顶层恒为**四入口**（收藏 / 系列 / 书籍 / 阅读过）：与连接的起始浏览路径无关，
+     * 根层恒为**四入口**（收藏 / 系列 / 书籍 / 阅读过）：与连接的起始浏览路径无关，
      * 因此起始路径设到「某系列」或「阅读过」时，路径菜单仍只给这四层（spec 故事 55）。
      */
-    override suspend fun topLevelEntries(sort: SortMode): TopLevelListing = categoryListing()
+    override suspend fun rootListing(sort: SortMode): List<BrowseEntry> = categoryEntries().entries
 
     /** 四入口由 [KomgaCategory] 枚举构造（不走网络），因此恒可同步给出 */
-    override fun cachedTopLevelEntries(): TopLevelListing = categoryListing()
+    override fun cachedRootListing(): List<BrowseEntry> = categoryEntries().entries
 
     /**
-     * 四入口那一屏 + 「哪一项就是起点层本身」：
+     * 起点层：连接起始路径那一屏的容器 id；`null` = 起点层就是根层（`/`）。
      *
-     * - [TopLevelEntry.isStartLayer]：起始路径正好落在某一类（`/series` 这类）时，那一类与起点层是同一屏内容
-     *   ⇒ 标上它，菜单据此把那一项指回起点层，不另压一层；
-     * - [TopLevelListing.containerId]：起始路径是默认 `/` 时那一屏就是根容器（`null`），
-     *   其余路径下用分类根地址（`.../cat`）——菜单的 `/` 因此恒指四入口那一屏（spec 故事 55）。
+     * 只把路径映射成身份、不列条目——进连接落在这一屏，内容由 [listEntries] 按这个 id 列。
+     * 各层的容器 id 命名空间见 [KomgaIds]。
      */
-    private fun categoryListing(): TopLevelListing {
-        val start = KomgaBrowsePaths.parse(config.browsePath)
-        val startId = startCategoryKind(start)?.let { KomgaIds.categoryId(prefix, it) }
-        return TopLevelListing(
-            containerId = if (start is KomgaBrowsePath.Root) null else KomgaIds.categoryRootId(prefix),
-            entries = categoryEntries().entries.map {
-                TopLevelEntry(it, isStartLayer = startId != null && it.id == startId)
-            },
-        )
-    }
-
-    /**
-     * 起始路径**正好是某一类本身**时那一类的 kind；其余路径（默认 `/`、或落在某收藏/某系列里面）返回 null
-     * ——那些情况下四入口与起点层不是同一屏。
-     */
-    private fun startCategoryKind(start: KomgaBrowsePath): String? =
-        when (start) {
-            KomgaBrowsePath.Collections -> KomgaCategory.COLLECTIONS.kind
-            KomgaBrowsePath.Series -> KomgaCategory.SERIES.kind
-            KomgaBrowsePath.Books -> KomgaCategory.BOOKS.kind
-            KomgaBrowsePath.Read -> KomgaCategory.READ.kind
-            else -> null
+    override fun startLayer(): String? =
+        when (val start = KomgaBrowsePaths.parse(config.browsePath)) {
+            KomgaBrowsePath.Root -> null
+            KomgaBrowsePath.Collections -> KomgaIds.categoryId(prefix, KomgaCategory.COLLECTIONS.kind)
+            is KomgaBrowsePath.Collection -> KomgaIds.collectionId(prefix, start.collectionId)
+            KomgaBrowsePath.Series -> KomgaIds.categoryId(prefix, KomgaCategory.SERIES.kind)
+            is KomgaBrowsePath.SeriesBooks -> KomgaIds.seriesId(prefix, start.seriesId)
+            KomgaBrowsePath.Books -> KomgaIds.categoryId(prefix, KomgaCategory.BOOKS.kind)
+            KomgaBrowsePath.Read -> KomgaIds.categoryId(prefix, KomgaCategory.READ.kind)
         }
 
     /**
@@ -212,7 +196,7 @@ class KomgaSource(
      * 覆盖面：
      * - 「阅读过」入口（固定最近阅读倒序、本地不重排）：任意排序档都能按页直取；
      * - 「全部书」与某系列的书：只在服务器排序即最终顺序的修改时间/发布时间档按页直取；
-     * - **连接起始路径**落在上面几层的连接（`/read`、「书籍」、「某系列」）走同一套判据。
+     * - **起点层**落在上面几层的连接（`/read`、「书籍」、「某系列」）走同一套判据（起点层有自己的容器 id）。
      *
      * 其余一律回退 [Source.listEntriesPage] 的默认实现（先全量、再切片）：名称档要按 Windows 名称序
      * 收藏/系列列表与收藏内容也走本地 Windows 名称序，逐页直取会让局部重排打乱全局顺序。
@@ -236,7 +220,7 @@ class KomgaSource(
             }
             return direct
         }
-        // 回退档（名称档 / 收藏 / 系列列表 / 起始路径落在这些层时）：整层枚举**一次**后从会话快照切片，
+        // 回退档（名称档 / 收藏 / 系列列表 / 起点层落在这些层时）：整层枚举**一次**后从会话快照切片，
         // 后续页不再重跑 komgaLoadAll（8600 本 NAME 档一层 = 18 次 HTTP，
         // 200 条一页共 43 页，每页重枚举会把滚到底变成 ≈774 次请求）。
         // 快照被下拉更新（[invalidateForRefresh]）清掉后才会重枚举。
@@ -249,7 +233,7 @@ class KomgaSource(
     /**
      * 「服务器排序即最终顺序」的层按页直取服务器；需要本地重排的层返回 null（调用方回退默认实现）。
      *
-     * 分派两路：显式容器 id（分类 / 系列）与**连接起始路径**（containerId = null 就是配置指定的那一层）。
+     * 只按显式容器 id 分派（分类 / 系列）；根容器是本地常量四入口，不直取。
      */
     private suspend fun directPageOrNull(
         containerId: String?,
@@ -265,13 +249,13 @@ class KomgaSource(
     private data class DirectBookQuery(val query: KomgaBookQuery, val sort: String)
 
     /**
-     * 容器 id / 起始路径 → 能按页直取的那一层。
+     * 容器 id → 能按页直取的那一层（根容器 = 四入口，不直取）。
      *
      * 不直取的两类：**书列表的名称档**与**列表类层**（根层四入口是本地常量；收藏 / 系列 / 收藏内容与名称档同理
      * 要本地重排）。判据在 [serverSortedBookQueryOrNull]（唯一的执行点）已写清，这里不重述。
      */
     private fun directBookQueryOrNull(containerId: String?, sort: SortMode): DirectBookQuery? =
-        if (containerId == null) startPathBookQueryOrNull(sort) else containerBookQueryOrNull(containerId, sort)
+        containerId?.let { containerBookQueryOrNull(it, sort) }
 
     /** 显式容器 id：分类的「阅读过」全天直取，「全部书」与某系列的书只在非名称档直取 */
     private fun containerBookQueryOrNull(containerId: String, sort: SortMode): DirectBookQuery? {
@@ -287,25 +271,6 @@ class KomgaSource(
         }
         return null
     }
-
-    /**
-     * 连接起始路径：`/read` 直取；`/books` 与 `/series/<id>` 在非名称档直取；
-     * 根层四入口与收藏 / 系列 / 收藏内容不直取（本地常量，或要按本地 Windows 名称序重排）。
-     */
-    private fun startPathBookQueryOrNull(sort: SortMode): DirectBookQuery? =
-        when (val start = KomgaBrowsePaths.parse(config.browsePath)) {
-            KomgaBrowsePath.Read -> DirectBookQuery(KomgaBookQuery.Read, KomgaSort.FOR_READ_BOOKS)
-            KomgaBrowsePath.Books -> serverSortedBookQueryOrNull(KomgaBookQuery.All, sort)
-            is KomgaBrowsePath.SeriesBooks ->
-                serverSortedBookQueryOrNull(KomgaBookQuery.Series(start.seriesId), sort)
-            // 其余四层不直取（本地常量 / 要按本地 Windows 名称序重排）。**这里把变体列全、不用 `else`**（
-            // 与 `entriesAtStart` 同一写法）：将来新增路径变体时编译不过，而不是静默退回整层枚举。
-            KomgaBrowsePath.Root,
-            KomgaBrowsePath.Collections,
-            is KomgaBrowsePath.Collection,
-            KomgaBrowsePath.Series,
-            -> null
-        }
 
     /** 书列表直取的前提是「服务器排序即最终顺序」（**唯一执行点**）：名称档要按 Windows 名称序
      * 本地重排，因此返回 null（调用方走回退档：整层枚举后本地切片） */
@@ -328,15 +293,15 @@ class KomgaSource(
     private fun keyPrefixOf(containerId: String?): String =
         CacheKeys.komgaListingPrefix(containerId)
 
-    override suspend fun openBook(bookId: String): BookHandle {
+    override suspend fun openBook(bookId: String): BookOpenResult {
         val rawBookId = KomgaIds.rawAnyBookId(prefix, bookId)
-            ?: throw IllegalArgumentException("无效的 Komga 书：$bookId")
+            ?: return BookOpenResult.NotABook
         val pages = api.bookPages(rawBookId)
-        // 空书口径与文件源一致（契约见 [Source.openBook]）：存在但一页都没有 → 0 页句柄，
-        // 界面按 pageCount == 0 显示中文空态；抛 IllegalArgumentException 只留给「不是一本书」的输入
-        // （上面已按前缀校验过 id 形状；设备上未知 id 是 404 → 传输层异常，不经这条兜底）
+        // 空书口径与文件源一致（契约见 [Source.openBook]）：存在但一页都没有 → EmptyBook + 0 页句柄，
+        // 界面按 pageCount == 0 显示中文空态。
+        // 不是一本书只由 id 形状（前缀）判出；设备上未知 id 是 404 → 传输层异常，不是 NotABook。
         pageCounts[bookId] = pages.size
-        return object : BookHandle {
+        val handle = object : BookHandle {
             override val id: String = bookId
             override val pageCount: Int = pages.size
             override suspend fun loadPage(index: Int): PageData {
@@ -351,6 +316,7 @@ class KomgaSource(
                 return api.pageHeadBytes(rawBookId, page.number, maxBytes)
             }
         }
+        return if (pages.isEmpty()) BookOpenResult.EmptyBook(handle) else BookOpenResult.Opened(handle)
     }
 
     /**
@@ -578,26 +544,12 @@ class KomgaSource(
     private data class Listing(val entries: List<BrowseEntry>, val truncated: Boolean = false)
 
     /**
-     * 连接起始路径：进连接后落到的那一层。
-     * 非法/缺失的路径在 [KomgaConnectionConfig.fromJson] 里已归一成 `/`，这里直接按解析结果分派。
-     */
-    private suspend fun entriesAtStart(sort: SortMode): Listing =
-        when (val start = KomgaBrowsePaths.parse(config.browsePath)) {
-            KomgaBrowsePath.Root -> categoryEntries()
-            KomgaBrowsePath.Collections -> collectionEntries()
-            is KomgaBrowsePath.Collection -> collectionContentEntries(start.collectionId, sort)
-            KomgaBrowsePath.Series -> listSeries(sort)
-            is KomgaBrowsePath.SeriesBooks -> listBooks(start.seriesId, sort)
-            KomgaBrowsePath.Books -> allBooks(sort)
-            KomgaBrowsePath.Read -> readBooks()
-        }
-
-    /**
      * 显式容器 id → 条目：三种命名空间各自分派。
      * 不属于本连接的、或形状不认识的都抛 [IllegalArgumentException]（不静默返回空列表）。
      */
     private suspend fun entriesFor(containerId: String, sort: SortMode): Listing {
-        // 分类根（`.../cat`）：四入口那一屏自己的地址（起始路径不默认时菜单的 `/` 落在它上面）
+        // 分类根（`.../cat`）：四入口那一屏的地址（本 app 造）；存量会话落盘的返回路径里会带着它，
+        // 更新后启动恢复照旧列得出四入口
         if (KomgaIds.isCategoryRoot(prefix, containerId)) return categoryEntries()
         KomgaIds.rawCategory(prefix, containerId)
             ?.let { kind ->

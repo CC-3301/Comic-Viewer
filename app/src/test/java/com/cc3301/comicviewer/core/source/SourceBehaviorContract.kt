@@ -2,6 +2,7 @@ package com.cc3301.comicviewer.core.source
 
 import com.cc3301.comicviewer.core.sort.SortDirection
 import com.cc3301.comicviewer.core.sort.applySortDirection
+import com.cc3301.comicviewer.ui.BROWSE_PAGE_SIZE
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -112,6 +113,22 @@ abstract class SourceBehaviorContract {
         source.listEntries(null, SortMode.NAME).first { it.name == name }
     }
 
+    /**
+     * `maxPageSize` 的**前置条件**（SPEC「按页取一组的条件」）：一次取数上限不得小于调用方一页的长度。
+     *
+     * 调用方的夹法是「向下取整到页长的整数倍、且**不低于一页**」（`BrowsePageLoader.loadFirstPages`）；
+     * 上限比一页还小时，兜底会把请求的 `size` 顶到一页长度（比上限大）⇒ 请求被服务器拒。
+     * 因此每个来源都得容得下一整页——这是接口级契约，不在运行期另设检查。
+     */
+    @Test
+    fun `一次取数上限不小于调用方一页长度`() {
+        val source = newSource(tempRoot())
+        assertTrue(
+            "maxPageSize（${source.maxPageSize}）必须容得下一整页（$BROWSE_PAGE_SIZE）",
+            source.maxPageSize >= BROWSE_PAGE_SIZE,
+        )
+    }
+
     // ---------- 浏览 ----------
 
     @Test
@@ -198,7 +215,7 @@ abstract class SourceBehaviorContract {
         // 图片条目：从该图连读（页数在打开书时才得出，见下一条断言）
         val cover1 = inner.first { it.name == "cover1.png" }
         assertNull("枚举期不统计页数（票 #36）", cover1.pageCount)
-        assertEquals("从该图连读到末图共 2 页", 2, source.openBook(cover1.id).pageCount)
+        assertEquals("从该图连读到末图共 2 页", 2, openedBook(source, cover1.id).pageCount)
         // 含图子文件夹是书；纯文件夹是容器
         assertEquals(true, inner.first { it.name == "book-b" }.isBook)
         assertEquals(false, inner.first { it.name == "plain" }.isBook)
@@ -210,7 +227,7 @@ abstract class SourceBehaviorContract {
     fun `目录书按序取页且字节一致`() = runTest {
         val source = newSource(tempRoot())
         val seriesAId = rootEntry(source, "series-a").id
-        val book = source.openBook(seriesAId)
+        val book = openedBook(source, seriesAId)
         assertEquals(seriesAId, book.id)
         assertEquals(3, book.pageCount)
         assertEquals("img-1", String(book.loadPage(0).bytes))
@@ -223,7 +240,7 @@ abstract class SourceBehaviorContract {
         val source = newSource(tempRoot())
         val mixed = rootEntry(source, "mixed")
         val cover2 = source.listEntries(mixed.id, SortMode.NAME).first { it.name == "cover2.png" }
-        val book = source.openBook(cover2.id)
+        val book = openedBook(source, cover2.id)
         assertEquals(1, book.pageCount)
         assertEquals("mixed-c2", String(book.loadPage(0).bytes))
         assertEquals("image/png", book.loadPage(0).mimeType)
@@ -232,7 +249,7 @@ abstract class SourceBehaviorContract {
     @Test
     fun `页头读只取开头一段且与整页开头逐字一致`() = runTest {
         val source = newSource(tempRoot())
-        val book = source.openBook(rootEntry(source, "series-a").id)
+        val book = openedBook(source, rootEntry(source, "series-a").id)
         val whole = book.loadPage(0).bytes
         // 页长以内按请求量给；超过页长按页长截短
         assertEquals("img-", String(book.loadPageHead(0, 4)))
@@ -244,7 +261,7 @@ abstract class SourceBehaviorContract {
     fun `压缩包内页也能只读开头一段`() = runTest {
         val source = newSource(tempRoot())
         val a = source.listEntries(cbzContainer(source), SortMode.NAME).first { it.name == "a.cbz" }
-        val handle = source.openBook(a.id)
+        val handle = openedBook(source, a.id)
         val whole = handle.loadPage(1).bytes
         assertEquals(String(whole.copyOf(2)), String(handle.loadPageHead(1, 2)))
         assertEquals(String(whole), String(handle.loadPageHead(1, whole.size)))
@@ -253,16 +270,24 @@ abstract class SourceBehaviorContract {
     @Test
     fun `取页越界抛 IndexOutOfBounds`() = runTest {
         val source = newSource(tempRoot())
-        val book = source.openBook(rootEntry(source, "series-a").id)
+        val book = openedBook(source, rootEntry(source, "series-a").id)
         assertThrows(IndexOutOfBoundsException::class.java) { runBlocking { book.loadPage(3) } }
     }
 
     @Test
-    fun `非书 id 打开抛 IllegalArgument`() = runTest {
+    fun `非书 id 打开得 NotABook`() = runTest {
         val source = newSource(tempRoot())
         val plain = source.listEntries(rootEntry(source, "mixed").id, SortMode.NAME)
             .first { it.name == "plain" }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { source.openBook(plain.id) } }
+        assertEquals(BookOpenResult.NotABook, source.openBook(plain.id))
+    }
+
+    @Test
+    fun `书存在且能给出页列表得 Opened`() = runTest {
+        val source = newSource(tempRoot())
+        val seriesAId = rootEntry(source, "series-a").id
+
+        assertTrue("书存在且能给出页列表 → Opened", source.openBook(seriesAId) is BookOpenResult.Opened)
     }
 
     // ---------- 进度 ----------
@@ -376,14 +401,14 @@ abstract class SourceBehaviorContract {
         val b = entries.first { it.name == "b.cbz" }
         assertNull(b.pageCount)
         // 页数改为打开书时才给（a 的 2 页由「CBZ 页序」用例守护，b 的 1 页只能靠这里）
-        assertEquals(1, source.openBook(b.id).pageCount)
+        assertEquals(1, openedBook(source, b.id).pageCount)
     }
 
     @Test
     fun `CBZ 页序按包内文件名自然排序`() = runTest {
         val source = newSource(tempRoot())
         val a = source.listEntries(cbzContainer(source), SortMode.NAME).first { it.name == "a.cbz" }
-        val handle = source.openBook(a.id)
+        val handle = openedBook(source, a.id)
 
         assertEquals(2, handle.pageCount)
         // page2 在 page10 之前：Windows 自然序按数值比较，而非字典序
@@ -396,14 +421,14 @@ abstract class SourceBehaviorContract {
     fun `压缩包取页越界抛 IndexOutOfBounds`() = runTest {
         val source = newSource(tempRoot())
         val b = source.listEntries(cbzContainer(source), SortMode.NAME).first { it.name == "b.cbz" }
-        val handle = source.openBook(b.id)
+        val handle = openedBook(source, b.id)
         assertThrows(IndexOutOfBoundsException::class.java) { runBlocking { handle.loadPage(5) } }
     }
 
     /**
      * 空书口径（统一到四来源，契约见 [Source.openBook]）：书存在但一页都没有（包内没有图片）
-     * 返回 0 页句柄，界面据此显示中文空态；抛 [IllegalArgumentException] 只留给「不是一本书」的输入
-     * （同文件里 `非书 id 打开抛 IllegalArgument` 守着那一条）。
+     * 得到 [BookOpenResult.EmptyBook] + 0 页句柄，界面据此显示中文空态；
+     * 「不是一本书」只由 [BookOpenResult.NotABook] 表达（同文件里 `非书 id 打开得 NotABook` 守着那一条）。
      *
      * 包在**建好来源之后**才放进去：既不动 fixture 的根层条目黄金序列，也不需要改其他用例的预期。
      */
@@ -416,7 +441,9 @@ abstract class SourceBehaviorContract {
         val entry = source.listEntries(null, SortMode.NAME).first { it.name == "empty.cbz" }
 
         assertTrue("压缩包不看内容就算书（枚举期不读包内条目，票 #36）", entry.isBook)
-        assertEquals("0 页句柄：界面显示中文空态，不是一直转圈", 0, source.openBook(entry.id).pageCount)
+        val result = source.openBook(entry.id)
+        assertTrue("书存在但一页都没有 → EmptyBook，界面显示中文空态", result is BookOpenResult.EmptyBook)
+        assertEquals("0 页句柄：不是一直转圈", 0, (result as BookOpenResult.EmptyBook).handle.pageCount)
     }
 
     @Test

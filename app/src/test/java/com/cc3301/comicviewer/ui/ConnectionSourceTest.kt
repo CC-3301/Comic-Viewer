@@ -2,6 +2,7 @@ package com.cc3301.comicviewer.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,5 +33,23 @@ class ConnectionSourceTest {
     @Test
     fun `来源构造失败没有消息时用统一兜底串`() {
         assertEquals("连接配置不可用", sourceFailureMessage(IllegalStateException()))
+    }
+
+    // ---------- 进连接的落位（来源的起点层） ----------
+
+    @Test
+    fun `起点层是根层时 落位就是根层 不给名字`() {
+        val location = startBrowseLocation(connId = 7, connectionName = "连接名", startLayerId = null)
+
+        assertNull("根层的容器 id 是 null", location.containerId)
+        assertNull("根层的标题取连接名，路由名字不带", location.containerName)
+    }
+
+    @Test
+    fun `起点层不是根层时 落在那一层 标题沿用连接名`() {
+        val location = startBrowseLocation(connId = 7, connectionName = "连接名", startLayerId = "cat/series")
+
+        assertEquals("cat/series", location.containerId)
+        assertEquals("起点层那一屏的标题沿用连接名", "连接名", location.containerName)
     }
 }

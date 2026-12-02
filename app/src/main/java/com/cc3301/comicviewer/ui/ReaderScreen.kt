@@ -80,11 +80,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
+import com.cc3301.comicviewer.core.input.ClickAdmission
 import com.cc3301.comicviewer.core.input.ForegroundClickGate
 import com.cc3301.comicviewer.core.input.POINTER_MOVE_DEAD_ZONE_DP
 import com.cc3301.comicviewer.core.input.PointerAutoHide
 import com.cc3301.comicviewer.core.input.PointerLedger
 import com.cc3301.comicviewer.core.input.PointerPanel
+import com.cc3301.comicviewer.core.input.ReaderTapEffect
 import com.cc3301.comicviewer.core.input.WheelHandler
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
@@ -94,9 +96,9 @@ import com.cc3301.comicviewer.core.reader.ZoomGeometry
 import com.cc3301.comicviewer.core.reader.ZoomState
 import com.cc3301.comicviewer.core.reader.wheelSurface
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookLanding
 import com.cc3301.comicviewer.core.source.PerfTiming
 import com.cc3301.comicviewer.core.source.Source
-import com.cc3301.comicviewer.core.source.isNotABook
 import com.cc3301.comicviewer.core.touch.TapIntent
 import com.cc3301.comicviewer.core.touch.VisiblePage
 import com.cc3301.comicviewer.core.touch.WebtoonJumpPin
@@ -115,14 +117,14 @@ import com.cc3301.comicviewer.core.view.ReaderFocusProbe
 import com.cc3301.comicviewer.core.view.ReaderPageFirstAppearance
 import com.cc3301.comicviewer.core.view.ReaderScrollAnchor
 import com.cc3301.comicviewer.core.view.ReaderViewportPosition
+import com.cc3301.comicviewer.core.view.pageAspectOf
 import com.cc3301.comicviewer.core.view.pageDisplayHeightDp
 import com.cc3301.comicviewer.ui.nav.NavTransitionTimeline
 import com.cc3301.comicviewer.ui.session.LocalOpenBookRequests
 import com.cc3301.comicviewer.ui.session.LocalSessionState
 import com.cc3301.comicviewer.core.view.pageDecodeWidthPx
 import com.cc3301.comicviewer.core.view.readerScrollAnchor
-import com.cc3301.comicviewer.core.view.readerRestoreOffsetPx
-import com.cc3301.comicviewer.core.view.readerRestorePage
+import com.cc3301.comicviewer.core.view.readerLanding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -365,22 +367,18 @@ internal suspend fun warmNeighborsQuietly(source: Source, bookId: String) {
 }
 
 /**
- * 阅读器打开失败的界面文案（由 [ReaderOpenErrorTest] 锁定）：
+ * 阅读器打开失败的界面文案（由 [ReaderOpenErrorTest] 锁定）：沿用异常自带的中文 message
+ * （`SourceReadTimeoutException` 就是设计成可直接展示的），无 message 时退回「打开失败」。
  *
- * 「不是一本书」这类失败带**实现细节**——异常文本形如「不是一本书：<本机绝对路径>」/「无效或越界引用：<id>」，
- * 一旦原样展示，用户看到的是自己的磁盘路径和一句无行动含义的话。因此它们统一换成中文提示（含下一步：返回上一页）；
- * 其余失败沿用异常自带的中文 message（`SourceReadTimeoutException` 就是设计成可直接展示的），
- * 无 message 时退回「打开失败」。
- *
- * 「是不是不是一本书」这个判据只有一处：[isNotABook]（启动还原侧 `resolveStartupRead` 用同一个判据决定回落）。
+ * 「不是一本书」不走这里：它是打开书的结果类型（[BookLanding.NotABook]），显示固定提示
+ * [NOT_READABLE_HINT]——异常原文与路径因此不会进界面。
  * 启动还原那条路的同类问题已在导航层拦掉（见 `resolveStartupRead`）：这里兑的是其余入口
  * （抽屉「阅读器」、浏览列表里的陈旧行、菜单换书）。
  */
-internal fun readerOpenErrorMessage(t: Throwable): String =
-    if (isNotABook(t)) NOT_READABLE_HINT else t.message ?: "打开失败"
+internal fun readerOpenErrorMessage(t: Throwable): String = t.message ?: "打开失败"
 
 /** 不是一本书时的中文提示（带下一步）：不出现异常原文、绝对路径或 id */
-private const val NOT_READABLE_HINT = "这本书已不是一个可读的书（目录结构可能已变化）；返回上一页可继续浏览"
+internal const val NOT_READABLE_HINT = "这本书已不是一个可读的书（目录结构可能已变化）；返回上一页可继续浏览"
 
 /** 页就绪后整屏内容的淡入时长（毫秒）：**150ms** */
 private const val CONTENT_FADE_MILLIS: Int = 150
@@ -649,7 +647,8 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
     // （≤1.5s，与前置闸门同一个上限；没有在飞的前置则立即不等），等的过程中本页仍是主题背景色纯色、
     // 不显示加载指示；到点/没有前置就走兜底分支自己开书。落地仍只发生在本页在屏幕上时
     // （阅读页离开/换书 → 本效果取消，不落地）——这就是「取消不导航」在新形状下的对应。
-    // 打开失败照旧显示失败提示与重试；落地写失败在那一处被吞掉，不影响打开。
+    // 不是一本书给固定提示，其余打开失败照旧显示失败提示与重试；
+    // 落地写失败在那一处被吞掉，不影响打开。
     LaunchedEffect(bookId, reloadTick) {
         // 取前置（拿不到就退役这次打开、本页自己开书）→ 开书 → 落地，
         // 全在 [openReaderForLanding] 这一次调用里（票号、判据读取、与阅读中节流写的关系都在那一处）。
@@ -664,7 +663,13 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
                 taken = prelude,
             )
         }.fold(
-            onSuccess = { loaded = it },
+            onSuccess = { landing ->
+                when (landing) {
+                    is BookLanding.Opened -> loaded = landing.opening
+                    // 不是一本书：固定提示（与其余打开失败同一块失败界面）。不显示路径/id
+                    BookLanding.NotABook -> error = NOT_READABLE_HINT
+                }
+            },
             onFailure = { error = readerOpenErrorMessage(it) },
         )
     }
@@ -846,32 +851,32 @@ private fun ReaderSessionBody(
     /** 页容器宽（dp）：页高按比例折算时的分子 */
     val pageWidthDp = with(density) { containerWidthPx.toDp().value }
 
-    // 恢复位置：页号与页内偏移都取自记住的位置，页高按**记住的页比例**推出来——与未解码页的占位高
-    // 同一个函数（[pageDisplayHeightDp]）、同一份比例来源（`ReaderSessionState.pageAspect`），
+    // 恢复位置：首帧落在哪一页、页内偏移多少像素，都由 [readerLanding] 一处折出来（spec §重建后的位置恢复）。
+    // 页高按**记住的页比例**推——与未解码页的占位高同一份比例来源（`ReaderSessionState.pageAspect`），
     // 首帧的页高与偏移因此互相吻合：不必先落页首再滚一次，也就没有中间帧。
-    // 页头那一级在这里还取不到（首屏准备里才读页头），恢复首帧按记住的比例摆。
     // 没有记住的位置时从入口页页首开始，且**不**读 LazyList 自己的像素保存态——那串像素是按离开那一刻的页高
     // 记的，套在占位页上会越界，把顶部页整页顶掉。
     val restoreAnchor = remember(bookId) { sessionState.scrollAnchor }
-    // 列表首帧落在哪一页：列表初值与首屏取页头的起点共用这一个值
-    val restorePage = readerRestorePage(restoreAnchor, startIndex)
-    val restorePageHeightPx = with(density) {
-        pageDisplayHeightDp(
-            containerWidthDp = pageWidthDp,
-            // 组合期还没读页头，页头那一级留空
-            pageAspect = null,
-            recentAspect = sessionState.pageAspect(restorePage),
-            viewportHeightDp = oneScreenHeightDp,
-        ).dp.roundToPx()
+    val landing = readerLanding(
+        anchor = restoreAnchor,
+        startIndex = startIndex,
+        widthDp = pageWidthDp,
+        viewportHeightDp = oneScreenHeightDp,
+        toPx = { with(density) { it.dp.roundToPx() } },
+    ) { index ->
+        // 组合期还没读页头，也还没有「最近画出的页」：首帧只有锚点页记住的那一级
+        sessionState.pageAspect(index)
     }
+    // 列表首帧落在哪一页：列表初值与首屏取页头的起点共用这一个值
+    val restorePage = landing.page
 
     // 换书必须重建这两处：否则 B 会沿用 A 的页位。保证机制 = 导航层每次打开某本书都换
     // 新 entry（`newReaderNavOptions()`），整棵子树随之重建；外层的 key(bookId) 是同一 destination 内书 id 再变
     // 时的兜底 —— 书 id 一变，本子树全部 remember（含页位、页边界表、按页缩放表、菜单）同样作废重建。
     val listState = remember(bookId) {
         LazyListState(
-            firstVisibleItemIndex = restorePage,
-            firstVisibleItemScrollOffset = readerRestoreOffsetPx(restoreAnchor, restorePageHeightPx),
+            firstVisibleItemIndex = landing.page,
+            firstVisibleItemScrollOffset = landing.offsetPx,
         )
     }
     val pagerState = rememberPagerState(initialPage = startIndex) { handle.pageCount }
@@ -940,7 +945,7 @@ private fun ReaderSessionBody(
 
     /**
      * 从 [from] 起取够**一屏**的页头：这一屏各页的位置 = [from] 之前那些页的页高之和，
-     * 因此要摆到屏上最后一页之前，页高都得是真实的（页头读不出就按 [pageDisplayHeightDp] 的退路摆）。
+     * 因此要摆到屏上最后一页之前，页高都得是真实的（页头读不出就按 [pageAspectOf] 的顺序退一级）。
      * 开书首屏与跳页落地共用这一处；[from] 是**列表首帧那一页**（恢复时不是入口页）。
      */
     suspend fun ensureScreenHeads(from: Int) {
@@ -948,10 +953,11 @@ private fun ReaderSessionBody(
         var index = from
         // 至少取到起点页：一屏高量成 0（布局首帧）时也不能空手放行
         while (index < handle.pageCount && (index == from || filledDp < oneScreenHeightDp)) {
+            // 三级比例的顺序只在 [pageAspectOf] 一处：页头先取到手，它在顺序里排第一
+            val headAspect = ensurePageHeadAspect(index)
             filledDp += pageDisplayHeightDp(
                 containerWidthDp = pageWidthDp,
-                pageAspect = ensurePageHeadAspect(index),
-                recentAspect = sessionState.pageAspect(index) ?: latestPageAspect.aspect,
+                aspect = pageAspectOf(headAspect, sessionState.pageAspect(index), latestPageAspect.aspect),
                 viewportHeightDp = oneScreenHeightDp,
             )
             index++
@@ -1052,8 +1058,6 @@ private fun ReaderSessionBody(
         pointerState = autoHide.state()
         return result
     }
-    // 唤醒按下那一整段：根容器判定出唤醒后置位，同段的点按与放大通道据此整段让位
-    val wakeSegment = remember { PointerWakeSegment() }
     // 到点收敛：只留一个等待中的协程，鼠标每动一次用新的剩余延时换掉旧的等待（collectLatest）。
     // 剩余延时只在 snapshotFlow 里读：在组合体里读它会让整棵正文随每一次鼠标移动重组。
     LaunchedEffect(autoHide) {
@@ -1359,20 +1363,26 @@ private fun ReaderSessionBody(
             // 它把双击等待窗口从平台默认的 300ms 钉到 150ms（见 [ReaderTapGesture]），
             // 单击因此早 150ms 唤出菜单；「单击立即响应 + 双击第二下撤销」会让菜单在双击时闪一下，已否决。
             detectReaderTapGestures(
-                // 双击放大（spec 故事 31）：以双击位置为中心；再次双击恢复适屏（故事 32）。
-                // 锚点换算与过渡都在模块内，这里只给落点与几何
-                onDoubleTap = { pos ->
-                    zoom.onDoubleTap(geometryOf(pageIndexAt(pos)), pos.x, pos.y, AppSettings.doubleTapScale)
-                    // 双击放大是「其他恢复」的一条（spec §指针自动隐藏）：恢复后重新计时
-                    feedPointer { onDoubleTapZoom() }
+                // 点击准入：唤醒段、回前台屏蔽、底边系统手势带、双指同落、位移越斜率按固定顺序判完给结论
+                admission = ClickAdmission(
+                    inWakeSegment = autoHide::inWakeSegment,
+                    foregroundAllowsClick = clickGate::allowsClick,
+                    bottomStripPx = bottomGestureStripPx,
+                ),
+                onEffect = { effect ->
+                    when (effect) {
+                        // 双击放大（spec 故事 31）：以双击位置为中心；再次双击恢复适屏（故事 32）。
+                        // 锚点换算与过渡都在模块内，这里只给落点与几何
+                        is ReaderTapEffect.DoubleTap -> {
+                            val pos = Offset(effect.x, effect.y)
+                            zoom.onDoubleTap(geometryOf(pageIndexAt(pos)), pos.x, pos.y, AppSettings.doubleTapScale)
+                            // 双击放大是「其他恢复」的一条（spec §指针自动隐藏）：恢复后重新计时
+                            feedPointer { onDoubleTapZoom() }
+                        }
+                        is ReaderTapEffect.SingleTap -> onTapZone(effect.x, size.width.toFloat())
+                        else -> Unit
+                    }
                 },
-                onTap = { pos -> onTapZone(pos.x, size.width.toFloat()) },
-                // 回前台 300ms 内、底边系统手势带内的按下整段作废（翻页 / 呼出菜单 / 双击放大都不生效）；
-                // 拖动滚动不经过这里
-                clickAllowed = clickGate::allowsClick,
-                bottomGestureStripPx = bottomGestureStripPx,
-                // 隐藏时按下唤醒指针：这一整段不喂点击状态机（不翻页、不呼菜单、不进双击历史）
-                wakeClickConsumed = { wakeSegment.active },
             )
         }
         // 放大态的平移 + 双指缩放（spec 故事 33/34）：判定与落点都在 `core/reader/ZoomController`，
@@ -1381,8 +1391,8 @@ private fun ReaderSessionBody(
         .pointerInput(host, bookId, viewportW, viewportH) {
             awaitEachGesture {
                 val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
-                // 唤醒按下那一段已被根容器整段消费：不喂放大通道（隐藏态按住拖动不平移）
-                if (wakeSegment.active) return@awaitEachGesture
+                // 这一次按下落在唤醒段里：不喂放大通道（隐藏态按住拖动不平移）
+                if (autoHide.inWakeSegment()) return@awaitEachGesture
                 // 作用页与双击同一口径：指针位置所在的那一页，**手势期间锁定**（中途拖到邻页也不换手）
                 val page = pageIndexAt(down.position)
                 // 单指平移的斜率按输入源分流：鼠标用平台的指针设备斜率（跟手即动），触摸用触摸斜率
@@ -1466,15 +1476,14 @@ private fun ReaderSessionBody(
                 }
             }
             // 点击拦截（spec §指针自动隐藏）：隐藏时的左键按下只唤醒指针，这一段（按下、按住移动、抬起）
-            // 在 Initial 阶段整个消费——同段的点按、放大平移与鼠标拖动滚动因此都不落地。抬起后的下一次点击照常。
+            // 在 Initial 阶段整个消费；唤醒段由判据类记着，同段的点按、放大平移与鼠标拖动滚动各问一次。抬起后的下一次点击照常。
             // 逐根指针收段（不套 awaitEachGesture）：段与段之间不等所有指针抬起。
-            .pointerInput(autoHide, wakeSegment) {
+            .pointerInput(autoHide) {
                 awaitPointerEventScope {
                     while (true) {
                         val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
                         if (down.type != PointerType.Mouse) continue
                         if (!feedPointer { onWakeClick() }) continue
-                        wakeSegment.active = true
                         try {
                             down.consume()
                             while (true) {
@@ -1486,7 +1495,7 @@ private fun ReaderSessionBody(
                                 if (!change.pressed) break
                             }
                         } finally {
-                            wakeSegment.active = false
+                            feedPointer { endWakeSegment() }
                         }
                     }
                 }
@@ -1509,7 +1518,7 @@ private fun ReaderSessionBody(
                 // 两者都只读、不消费，列表自身照旧滚。
                 ReadingMode.WEBTOON -> if (firstScreenSized) LazyColumn(
                     modifier = gestureModifier
-                        .mouseDragScroll(listState) { jumpPin.release() }
+                        .mouseDragScroll(listState, autoHide::inWakeSegment) { jumpPin.release() }
                         .pointerInput(jumpPin, listState) {
                             awaitPointerEventScope {
                                 while (true) {
@@ -1535,14 +1544,15 @@ private fun ReaderSessionBody(
                             // 首批窗口里这一页还在等 = 本页是**入口页**（= `startIndex`）且还没到位：
                             // 只影响这一格，其余页照旧画圈（判据见 [readerPageWaitsForFirstPaint]）
                             waitingFirstPaint = readerPageWaitsForFirstPaint(index, startIndex, handle.pageCount, entryPageSettled),
-                            // 页文件自带的宽高（读图头得到）：取用时**优先于**下面那条最近比例，
-                            // 首屏各页与跳页目标页都靠它按真实页高摆好再显示
-                            headAspect = pageHeadAspects[index],
-                            // 未解码页的占位比例（仅条漫）：**这一页自己**记住的比例优先（重建后首帧就按它摆高），
-                            // 没画出来过才退回「这本书最近一次画出来的页」；两者都没有 = 一屏高。
+                            // 未解码页的占位比例（仅条漫）：三级顺序只在 [pageAspectOf] 一处
+                            //（页头 → 本页记住 → 最近画出），三级都没有 = 一屏高。
                             // 每页在首次组合时把它锁住（见 ReaderPage）。这里是普通读取，不建立订阅
-                            placeholderAspect = sessionState.pageAspect(index) ?: latestPageAspect.aspect,
-                            // 页高退路的第三级：一屏高
+                            placeholderAspect = pageAspectOf(
+                                pageHeadAspect = pageHeadAspects[index],
+                                rememberedAspect = sessionState.pageAspect(index),
+                                recentAspect = latestPageAspect.aspect,
+                            ),
+                            // 一屏高：页高退路里比例给不出时的那一级
                             screenHeightDp = oneScreenHeightDp,
                         ) { rect -> reportPageRect(index, rect) }
                     }
@@ -1565,8 +1575,7 @@ private fun ReaderSessionBody(
                         firstAppearance = firstAppearance,
                         onSettled = onPageSettled,
                         waitingFirstPaint = readerPageWaitsForFirstPaint(index, startIndex, handle.pageCount, entryPageSettled),
-                        // 单页模式不参与滚动版式：不读页比例与页头，占位高落固定值
-                        headAspect = null,
+                        // 单页模式不参与滚动版式：不读页比例，占位高落固定值
                         placeholderAspect = null,
                         screenHeightDp = null,
                     ) { rect -> reportPageRect(index, rect) }
@@ -1783,18 +1792,12 @@ private fun ReaderPage(
      */
     waitingFirstPaint: Boolean,
     /**
-     * 页文件自带的宽高比（宽 ÷ 高）：读图头得到，页高取用顺序里排第一。
-     * null = 这一页读不出宽高（或没取过页头），退回 [placeholderAspect]。
-     * 同样只在**首次组合**时锁住；单页模式调用点恒传 null。
-     */
-    headAspect: Float?,
-    /**
-     * 未解码页的占位比例（宽 / 高）：**这一页自己**记住的比例优先，没有才用「这本书最近一次画出来的页」的；
-     * 两者都没有 = 一屏高（[screenHeightDp] 量不到才落固定占位高）。
+     * 未解码页的占位比例（宽 / 高）：由 [pageAspectOf] 按「页头 → 本页记住 → 最近画出」取好的那一份，
+     * 三级都没有 = null；页高再由 [pageDisplayHeightDp] 从本页容器宽推，推不出用 [screenHeightDp]。
      * 每页只在**首次组合**时取一次并锁住，此后不随别的页变化。单页模式不参与滚动版式，调用点恒传 null。
      */
     placeholderAspect: Float?,
-    /** 一屏高（dp）：页高退路的第三级。null = 不参与（单页模式，占位高落固定值） */
+    /** 一屏高（dp）：页高退路里比例给不出时的那一级。null = 不参与（单页模式，占位高落固定值） */
     screenHeightDp: Float?,
     onBounds: (Rect) -> Unit,
 ) {
@@ -1822,15 +1825,13 @@ private fun ReaderPage(
         //（占位高因此不会反复变高矮）。首次组合时这本书还没有已知比例 = 刚进书的第一屏，锁下 null，
         // 之后别的页解出来也不再补改。
         val lockedAspect = remember(bookId, index) { placeholderAspect }
-        // 页文件自带的宽高同样只锁一次：它排在这份比例之前
-        val lockedHeadAspect = remember(bookId, index) { headAspect }
         // 本次打开里这一页是不是第一次**真的画出图**：在位图到手那一步领取（不在组合期领，
         // 免得被 LazyColumn 预组合、或切模式时组合过却没上屏的页提前记成已出现）。
         // 条目回收后重新组合时保持 false ⇒ 淡入时长 0（直接上屏）。
         var firstShow by remember(bookId, index, targetWidthPx) { mutableStateOf(false) }
-        // 占位高：条漫按锁下的比例从页容器宽度推（纯函数一处给，来源顺序见 [pageDisplayHeightDp]）。
-        // 单页模式两处比例与一屏高都传 null，因此落固定占位高。
-        val placeholderHeight = pageDisplayHeightDp(maxWidth.value, lockedHeadAspect, lockedAspect, screenHeightDp).dp
+        // 占位高：条漫按锁下的比例从页容器宽度推（[pageDisplayHeightDp] 一处给）。
+        // 单页模式比例与一屏高都传 null，因此落固定占位高。
+        val placeholderHeight = pageDisplayHeightDp(maxWidth.value, lockedAspect, screenHeightDp).dp
         // 首帧初值同步查解码缓存：书柜页预解码过的那张就在里面，因此本页**首帧**就是图片，
         // 不是「先黑一帧再出图」（查不到时照旧为 null，仍走下面的异步取解）
         var bitmap by remember(bookId, index, targetWidthPx) {
