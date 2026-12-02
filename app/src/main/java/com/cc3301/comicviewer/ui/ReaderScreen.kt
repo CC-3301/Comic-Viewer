@@ -1052,8 +1052,6 @@ private fun ReaderSessionBody(
         pointerState = autoHide.state()
         return result
     }
-    // 唤醒按下那一整段：根容器判定出唤醒后置位，同段的点按与放大通道据此整段让位
-    val wakeSegment = remember { PointerWakeSegment() }
     // 到点收敛：只留一个等待中的协程，鼠标每动一次用新的剩余延时换掉旧的等待（collectLatest）。
     // 剩余延时只在 snapshotFlow 里读：在组合体里读它会让整棵正文随每一次鼠标移动重组。
     LaunchedEffect(autoHide) {
@@ -1372,7 +1370,7 @@ private fun ReaderSessionBody(
                 clickAllowed = clickGate::allowsClick,
                 bottomGestureStripPx = bottomGestureStripPx,
                 // 隐藏时按下唤醒指针：这一整段不喂点击状态机（不翻页、不呼菜单、不进双击历史）
-                wakeClickConsumed = { wakeSegment.active },
+                wakeClickConsumed = autoHide::inWakeSegment,
             )
         }
         // 放大态的平移 + 双指缩放（spec 故事 33/34）：判定与落点都在 `core/reader/ZoomController`，
@@ -1381,8 +1379,8 @@ private fun ReaderSessionBody(
         .pointerInput(host, bookId, viewportW, viewportH) {
             awaitEachGesture {
                 val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
-                // 唤醒按下那一段已被根容器整段消费：不喂放大通道（隐藏态按住拖动不平移）
-                if (wakeSegment.active) return@awaitEachGesture
+                // 这一次按下落在唤醒段里：不喂放大通道（隐藏态按住拖动不平移）
+                if (autoHide.inWakeSegment()) return@awaitEachGesture
                 // 作用页与双击同一口径：指针位置所在的那一页，**手势期间锁定**（中途拖到邻页也不换手）
                 val page = pageIndexAt(down.position)
                 // 单指平移的斜率按输入源分流：鼠标用平台的指针设备斜率（跟手即动），触摸用触摸斜率
@@ -1466,15 +1464,14 @@ private fun ReaderSessionBody(
                 }
             }
             // 点击拦截（spec §指针自动隐藏）：隐藏时的左键按下只唤醒指针，这一段（按下、按住移动、抬起）
-            // 在 Initial 阶段整个消费——同段的点按、放大平移与鼠标拖动滚动因此都不落地。抬起后的下一次点击照常。
+            // 在 Initial 阶段整个消费；唤醒段由判据类记着，同段的点按、放大平移与鼠标拖动滚动各问一次。抬起后的下一次点击照常。
             // 逐根指针收段（不套 awaitEachGesture）：段与段之间不等所有指针抬起。
-            .pointerInput(autoHide, wakeSegment) {
+            .pointerInput(autoHide) {
                 awaitPointerEventScope {
                     while (true) {
                         val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
                         if (down.type != PointerType.Mouse) continue
                         if (!feedPointer { onWakeClick() }) continue
-                        wakeSegment.active = true
                         try {
                             down.consume()
                             while (true) {
@@ -1486,7 +1483,7 @@ private fun ReaderSessionBody(
                                 if (!change.pressed) break
                             }
                         } finally {
-                            wakeSegment.active = false
+                            feedPointer { endWakeSegment() }
                         }
                     }
                 }
@@ -1509,7 +1506,7 @@ private fun ReaderSessionBody(
                 // 两者都只读、不消费，列表自身照旧滚。
                 ReadingMode.WEBTOON -> if (firstScreenSized) LazyColumn(
                     modifier = gestureModifier
-                        .mouseDragScroll(listState) { jumpPin.release() }
+                        .mouseDragScroll(listState, autoHide::inWakeSegment) { jumpPin.release() }
                         .pointerInput(jumpPin, listState) {
                             awaitPointerEventScope {
                                 while (true) {
