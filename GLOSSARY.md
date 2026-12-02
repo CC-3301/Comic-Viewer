@@ -636,7 +636,7 @@ _Avoid_: 光标样式、鼠标图标
 
 **唤醒段（Wake Segment）**：
 指针隐藏时，鼠标左键或右键的那一次按下不算页面操作，只负责把指针唤醒：从按下到抬起（含按住期间的移动）整段不执行页面行为，也不计入双击历史。
-判据在 `core/input/PointerAutoHide`（`onWakeClick` 返回 true 即这一段成立），界面侧 `ui/PointerWakeSegment` 标记这一段，点按识别器与放大平移通道据此整段让位。
+判据与这一段的存活期都在 `core/input/PointerAutoHide`（`onWakeClick` 返回 true 即这一段成立，`inWakeSegment()` 供同一段的其他通道问一次）；点按识别器、放大平移与拖动通道据此整段让位。
 _Avoid_: 吞点击、点击黑洞
 
 **在场覆盖层（Pointer Panel）**：
