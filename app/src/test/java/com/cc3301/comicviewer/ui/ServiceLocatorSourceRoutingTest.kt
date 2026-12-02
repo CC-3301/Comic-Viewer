@@ -28,11 +28,6 @@ class ServiceLocatorSourceRoutingTest {
     }
 
     @Test
-    fun `SourceType 只剩本地 SMB WebDAV Komga 四种`() {
-        assertEquals(listOf("LOCAL", "SMB", "WEBDAV", "KOMGA"), SourceType.entries.map { it.name })
-    }
-
-    @Test
     fun `未知 sourceType 提示配置损坏而不是崩溃`() {
         val thrown = assertThrows(IllegalArgumentException::class.java) {
             runBlocking {

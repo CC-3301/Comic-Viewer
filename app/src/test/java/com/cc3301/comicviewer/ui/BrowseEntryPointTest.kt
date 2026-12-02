@@ -187,7 +187,7 @@ class BrowseEntryPointTest {
     @Test
     fun `浏览页开书守卫：连点同一本书两次也各领一条请求`() {
         // effect 的键是**请求对象**，不是「当前要开的那一本」的书 id 值：连点同一本书时值不变，
-        // 旧口径下 effect 不重跑（后一次点击被当成同一次）；现在每次点击领一条新的 ⇒ 重跑一次，
+        // 每次点击领一条新请求 ⇒ effect 重跑一次（不重跑就等于后一次点击被当成同一次），
         // 净结果同样是一次导航（前一条已过期，为假就不导航）。
         val nav = navHostWith(listOf(Routes.HOME))
         val requests = requests()

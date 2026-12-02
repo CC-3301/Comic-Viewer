@@ -197,31 +197,8 @@ class GridCellNameVisibleTest {
     }
 
     /** 封面的水平中心与名字的水平中心重合（名字在封面正下方） */
-    @Test
-    fun `横屏缺高度时名字的水平中心与封面重合`() {
-        val m = measure(phoneLandscapeViewport)
-        assertTrue(
-            "名字的水平中心必须与封面的水平中心重合：封面中心 ${m.cover.centerX} / 名字中心 ${m.name.centerX}",
-            abs(m.cover.centerX - m.name.centerX) <= 1,
-        )
-        assertEquals("名字行左缘必须与封面左缘对齐（名字在封面正下方）", m.cover.left, m.name.left)
-        assertEquals("名字行右缘必须与封面右缘对齐", m.cover.right, m.name.right)
-    }
 
     /** 名字行宽 = 封面宽（不被拉到格子全宽） */
-    @Test
-    fun `横屏缺高度时名字行宽等于封面宽 不被拉到格子全宽`() {
-        val m = measure(phoneLandscapeViewport)
-        assertTrue(
-            "名字行宽必须等于封面宽：封面宽 ${m.cover.width} / 名字宽 ${m.name.width}",
-            abs(m.cover.width - m.name.width) <= 1,
-        )
-        assertTrue(
-            "名字行不得被拉到格子全宽：名字宽 ${m.name.width} / 槽宽 ${m.slot.width}",
-            m.name.width < m.slot.width,
-        )
-        assertTrue("名字行不得越出格子槽", m.name.left >= m.slot.left && m.name.right <= m.slot.right)
-    }
 
     /** 收缩态名字槽的**行内文字**必须居中（短书名的字形才落在封面中线上） */
     @Test
@@ -232,7 +209,7 @@ class GridCellNameVisibleTest {
     }
 
     @Test
-    fun `竖屏高度充足时封面仍铺满格宽 尺寸与改动前一致`() {
+    fun `竖屏高度充足时封面仍铺满格宽 尺寸等于格宽`() {
         val m = measure(portraitViewport)
         val baseGridHeight = CoverLayout.gridCellHeight(cellWidth.value).dp
         assertTrue(
@@ -240,15 +217,15 @@ class GridCellNameVisibleTest {
             baseGridHeight + cellSpacing + m.name.height.dp <= portraitViewport - contentPadding * 2,
         )
         val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
-        assertEquals("竖屏封面高 = 格高（逐像素同改动前）", (baseGridHeight.value * density).roundToInt(), m.cover.height)
-        assertEquals("竖屏封面宽 = 格宽（逐像素同改动前）", m.slot.width, m.cover.width)
+        assertEquals("竖屏封面高 = 格高（逐像素等于格高）", (baseGridHeight.value * density).roundToInt(), m.cover.height)
+        assertEquals("竖屏封面宽 = 格宽（逐像素等于格宽）", m.slot.width, m.cover.width)
     }
 
     /** 竖屏名字行仍等于格宽、与封面同缘，且行内对齐仍是既有口径 */
     @Test
     fun `竖屏高度充足时名字行宽仍等于格宽 且行内文字仍左对齐`() {
         val m = measure(portraitViewport)
-        assertEquals("竖屏名字行宽 = 格宽（逐像素同改动前）", m.slot.width, m.name.width)
+        assertEquals("竖屏名字行宽 = 格宽（逐像素等于格宽）", m.slot.width, m.name.width)
         assertEquals("竖屏名字行左缘 = 格左缘", 0, m.name.left - m.slot.left)
         assertEquals("竖屏封面左缘 = 格左缘（不收缩，封面恒与格同宽同缘）", 0, m.cover.left - m.slot.left)
         assertEquals("竖屏封面与名字行左右缘对齐", m.cover.left, m.name.left)

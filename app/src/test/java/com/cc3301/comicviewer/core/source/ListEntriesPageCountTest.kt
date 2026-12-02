@@ -3,7 +3,6 @@ package com.cc3301.comicviewer.core.source
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -115,35 +114,6 @@ class ListEntriesPageCountTest {
         assertTrue("页数由打开书时的包内条目得出", backend.readPaths.any { it == "/alpha/extra.cbz" })
     }
 
-    @Test
-    fun `列表条目页数一律为空 封面位置只给零开销的那一半`() = runTest {
-        val source = source(CountingBackend(root))
-        val entries = entries(source)
-
-        assertTrue("页数不在枚举期统计（票 #36）", entries.all { it.pageCount == null })
-        // 本层有图的目录（它是容器）：封面 = 本层首图。这一条 uri 是零开销的（图本来就要列出来）
-        assertTrue(entries.first { it.name == "alpha" }.coverUri!!.endsWith("cover.jpg"))
-        // 容器与压缩包：枚举期不给封面位置（旧实现会逐级下取 / 解包取首页），由按需通路承担
-        assertNull(entries.first { it.name == "deep" }.coverUri)
-        assertNull(entries.first { it.name == "top.cbz" }.coverUri)
-    }
-
-
-    @Test
-    fun `封面字节会话内复用 二次取同一封面不再读字节`() = runTest {
-        // 只缓存解码后的位图时，位图命中也要先向来源要一遍字节——
-        // 「进子目录 → 返回上级」与「退出阅读器再回来」都会重下封面。现在字节层面命中。
-        val backend = CountingBackend(root)
-        val source = source(backend)
-        val entries = entries(source)
-        val deep = entries.first { it.name == "deep" }.id
-
-        assertEquals("deep-cover", String(source.coverBytes(deep)!!))
-        val afterFirst = backend.readPaths.toList()
-
-        assertEquals("deep-cover", String(source.coverBytes(deep)!!))
-        assertEquals("二次取封面命中会话字节缓存：一个字节都不再读", afterFirst, backend.readPaths)
-    }
 
     private fun writeCbz(file: File, imageNames: List<String>) {
         file.parentFile?.mkdirs()

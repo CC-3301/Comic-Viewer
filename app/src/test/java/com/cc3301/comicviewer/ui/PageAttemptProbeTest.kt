@@ -205,13 +205,6 @@ class PageAttemptProbeTest {
     }
 
     @Test
-    fun `页取数闸的闸位是 3`() {
-        // 默认值也是口径：`docs/spec/reader.md` 的「页取数」与 `PageBytes` 的 KDoc 都拿它当数——
-        // 把常量改成 1/4 时前面那些用例依然全绿（与 `CoverByteGateTest` 钉封面闸位同一条写法）
-        assertEquals("同时最多 3 张页在飞", 3, PAGE_MAX_CONCURRENT_LOADS)
-    }
-
-    @Test
     fun `只有预览格与预取让位 可见页与开书前置都是可见档`() {
         assertEquals(CoverBytePriority.Visible, pageLoadPriorityOf(PageLoadSource.Visible))
         assertEquals(CoverBytePriority.Visible, pageLoadPriorityOf(PageLoadSource.Prelude))

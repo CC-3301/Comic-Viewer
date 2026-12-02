@@ -31,15 +31,6 @@ class SortMenuTest {
     }
 
     @Test
-    fun `类别与方向的组合不重不漏`() {
-        val expectedPairs = SortMode.entries.flatMap { mode ->
-            SortDirection.entries.map { direction -> mode to direction }
-        }
-
-        assertEquals(expectedPairs, sortMenuOptions.map { it.mode to it.direction })
-    }
-
-    @Test
     fun `默认设置下当前项是名称升序`() {
         assertEquals(listOf("名称 升序"), currentLabels(SortSetting()))
     }

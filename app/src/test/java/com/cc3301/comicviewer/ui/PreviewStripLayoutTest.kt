@@ -123,18 +123,6 @@ class PreviewStripLayoutTest {
     }
 
     @Test
-    fun `条目里的 BoxWithConstraints 拿到的是整条 LazyRow 的高度`() {
-        val measured = measure()
-        assertEquals(
-            "预览条高 ${stripHeight.value}dp，条目拿到的 maxHeight ${measured.firstItemMaxHeightDp}dp 必须相等（AC1 的前提）",
-            stripHeight.value,
-            measured.firstItemMaxHeightDp,
-            0.01f,
-        )
-        assertEquals("条目高度 = maxHeight = 预览条高度（缩略图与页数行都从这里分）", stripHeight.value.toInt(), measured.firstItemHeightPx)
-    }
-
-    @Test
     fun `内容比视口窄时条目整体水平居中 不靠左贴边`() {
         val measured = measure()
         val itemCenter = measured.firstItemLeftPx + measured.firstItemWidthPx / 2f

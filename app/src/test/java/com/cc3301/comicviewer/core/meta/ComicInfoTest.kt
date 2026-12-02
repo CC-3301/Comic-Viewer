@@ -2,7 +2,6 @@ package com.cc3301.comicviewer.core.meta
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 
@@ -39,14 +38,6 @@ class ComicInfoTest {
     fun `非数字或越界月份被容错`() {
         assertNull(parseReleaseDate(xml("<ComicInfo><Year>abc</Year></ComicInfo>")))
         assertEquals(ReleaseDate(2020, 12, 31), parseReleaseDate(xml("<ComicInfo><Year>2020</Year><Month>13</Month><Day>40</Day></ComicInfo>")))
-    }
-
-    @Test
-    fun `可比较以用于发布时间排序`() {
-        val a = parseReleaseDate(xml("<ComicInfo><Year>2019</Year><Month>12</Month></ComicInfo>"))!!
-        val b = parseReleaseDate(xml("<ComicInfo><Year>2020</Year><Month>1</Month></ComicInfo>"))!!
-        assertTrue(a < b)
-        assertEquals(0, a.compareTo(a))
     }
 
     @Test

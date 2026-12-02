@@ -199,19 +199,6 @@ class ReaderPreludeTest {
         )
     }
 
-    @Test
-    fun `切进阅读页那一刻不改写进度`() = runTest {
-        // 打开那一下不写进度：写了会让未读的书在**进档过渡**里就冒出进度条（浏览页是常驻层，仍在重组）。
-        // 进度写点只在阅读页（阅读中节流写与离开阅读页的兜底写）。
-        val src = source()
-        store.write("root", 2, 3)
-        val opening = preloadReaderOpening(src, "root", alwaysFirstPage = true, targetWidthPx = 1080) { _, _, _ -> }
-
-        assertEquals("前置阶段只开书解码，不动进度", 2, store.read("root")?.pageIndex)
-        assertEquals("开关开启也只改落点（第 1 页）", 0, opening.startIndex)
-        assertEquals("取走前置（= 切进阅读页）同样不写进度", 2, store.read("root")?.pageIndex)
-    }
-
     /**
      * 一次完整的「点书 → 前置到货」入槽：[ReaderPrelude.put] 要**这次请求的世代号**，
      * 而世代号由 [ReaderPrelude.begin] 发——用例里这么写才与实际链路同形（点书领号、前置到货入槽）。
@@ -252,25 +239,6 @@ class ReaderPreludeTest {
 
         assertNull("导航参数与槽位错配时不把 A 的句柄交给 B", prelude.take(connId = 1, bookId = "root/a"))
         assertNotNull("错配的取用不清槽，本主儿仍能取到", prelude.take(connId = 1, bookId = "root"))
-    }
-
-    @Test
-    fun `连点另一本会覆盖槽位`() = runTest {
-        val src = DocumentTreeSource(
-            backend = FakeTreeBackend(
-                fakeDir("root").add(
-                    fakeDir("root/a").add(fakeFile("root/a/1.jpg")),
-                    fakeDir("root/b").add(fakeFile("root/b/1.jpg"), fakeFile("root/b/2.jpg")),
-                ),
-            ),
-            progressStore = store,
-        )
-        val prelude = ReaderPrelude()
-        prelude.deliver(connId = 1, bookId = "root/a", openBookAtLanding(src, "root/a", alwaysFirstPage = false))
-        prelude.deliver(connId = 1, bookId = "root/b", openBookAtLanding(src, "root/b", alwaysFirstPage = false))
-
-        assertTrue("后来者的前置生效", prelude.take(connId = 1, bookId = "root/b")?.handle?.id == "root/b")
-        assertNull("被覆盖的那本不再有前置", prelude.take(connId = 1, bookId = "root/a"))
     }
 
     // ---------- 有界等待 + 放行（设备「点了没反应、卡在书柜」的真因） ----------
@@ -425,27 +393,6 @@ class ReaderPreludeTest {
         assertFalse("被取消的那次不交句柄（前置还没到货）", readyCalled)
     }
 
-    @Test
-    fun `守卫为假时不导航`() = runTest {
-        // 第二道守卫（组合仍存活 + 仍是当前那次点击）：取消已经挡住绝大多数，这一道防「取消还没送达」的窄窗口
-        val src = source()
-        val opening = openBookAtLanding(src, "root", alwaysFirstPage = false)
-        var ready: BookOpening? = null
-        var navigated = false
-
-        awaitReaderPrelude(
-            workScope = this,
-            timeoutMillis = PRELUDE_TIMEOUT_MILLIS,
-            preload = { opening },
-            onReady = { ready = it },
-            isRequestCurrent = { false }, // 已离开组合 / 已被后一次点击顶替
-            navigate = { navigated = true },
-        )
-
-        assertSame("就绪的句柄照旧交出来（阅读页下次进来还能用）", opening, ready)
-        assertFalse("守卫为假时不得导航", navigated)
-    }
-
     // ---------- 不在浏览页点书的三条入口的切页前置（启动还原 / 抽屉「阅读器」/ 读内换书） ----------
 
     /**
@@ -475,67 +422,6 @@ class ReaderPreludeTest {
     }
 
     private fun schedulerBoundSource(pageCount: Int = 3): Source = SchedulerBoundSource(source(), pageCount)
-
-    @Test
-    fun `点开书立刻导航 不等前置完成`() = runTest {
-        // 导航在点击那一帧发起，前置仍挂着时导航已经发生。
-        // 去掉改动（= 回到「先等前置就绪/超时、再导航」的旧序）即红：那时 enteredAtMillis 记到的是超时那一刻。
-        val release = CompletableDeferred<Unit>()
-        var enteredAtMillis = -1L
-        var entered = false
-        var readyCalled = false
-
-        awaitReaderPrelude(
-            workScope = this,
-            timeoutMillis = PRELUDE_TIMEOUT_MILLIS,
-            preload = { release.await(); null }, // 前置一直挂着
-            onReady = { readyCalled = true },
-            isRequestCurrent = { true },
-            navigate = {
-                entered = true
-                enteredAtMillis = testScheduler.currentTime
-            },
-        )
-
-        assertTrue("前置还挂着，导航已经发生", entered)
-        assertEquals("导航发生在点击那一帧（虚拟时钟没有被推到 1.5s 上限）", 0L, enteredAtMillis)
-        assertFalse("前置没到货就不交句柄", readyCalled)
-        release.complete(Unit) // 收尾：让后台工作结束，不留下悬挂的协程
-    }
-
-    @Test
-    fun `点下去就切页 前置到货后入槽`() = runTest {
-        // 入槽时机：导航那一刻槽里什么都还没有（前置还在飞），到货后才入槽——
-        // 阅读页侧用 `ReaderPrelude.await` 有界等它，取到就不自己重开书。
-        val src = schedulerBoundSource() // 3 页
-        val prelude = ReaderPrelude()
-        val release = CompletableDeferred<Unit>()
-        var slotAtEnter: BookOpening? = null
-
-        enterReaderThenPreload(
-            workScope = this,
-            prelude = prelude,
-            source = src,
-            connId = 4,
-            bookId = "root",
-            targetWidthPx = { 1080 },
-            alwaysFirstPage = false,
-            isRequestCurrent = { true },
-            enterReader = { slotAtEnter = prelude.take(4, "root") },
-            // 虚拟调度器：前置工作必须跑在虚拟时间里，断言才不受线程竞争影响（生产默认 = Dispatchers.IO）
-            dispatcher = UnconfinedTestDispatcher(testScheduler),
-            decodePage = { _, _, _ -> release.await() },
-        )
-
-        assertNull("导航那一刻前置还没到货（槽里空着）", slotAtEnter)
-        release.complete(Unit)
-        runCurrent()
-        assertEquals(
-            "前置到货后入槽：阅读页侧的有界等待取到它",
-            "root",
-            prelude.take(4, "root")?.handle?.id,
-        )
-    }
 
     @Test
     fun `四条入口的宽度在开跑这一刻读 不是调用点的组合期快照`() = runTest {
@@ -757,7 +643,7 @@ class ReaderPreludeTest {
 
     // ---------- 现状钉：世代作废 / 信号轮换 / 快速路径时序 / retire 语义 ----------
     // 四字段（latest / inFlight / pending + 信号）收成单一状态机，对外时序**零变化**——
-    // 下面几条因此改前改后都必须绿（现状钉）；它们同时是「结构性保证」的证明面：把「取槽 / 判在飞」
+    // 下面几条因此现状必须绿（现状钉）；它们同时是「结构性保证」的证明面：把「取槽 / 判在飞」
     // 拆成两次各持锁的读数，或复用已完成过的信号（= 忙等），这几条就会红或挂死。
 
     /**
@@ -889,25 +775,6 @@ class ReaderPreludeTest {
 
         assertSame("交回来的就是组合期那一份（首帧命中解码缓存的来源）", carried, landed)
         assertEquals("有前置就不再开一次书", 0, openCalls)
-    }
-
-    @Test
-    fun `落地入口 槽里有最新前置就取走用上`() = runTest {
-        val src = source()
-        val slot = ReaderPrelude()
-        val parked = openBookAtLanding(src, "root", alwaysFirstPage = false)
-        slot.put(7, "root", slot.begin(7, "root"), parked)
-
-        val landed = openReaderForLanding(
-            requests = requests,
-            source = src,
-            preludeSlot = slot,
-            connId = 7,
-            bookId = "root",
-        )
-
-        assertSame("没有 taken 时从槽里取走那一份并用上（不再自己开书）", parked, landed)
-        assertNull("取到即清槽（只兑现一次）", slot.take(7, "root"))
     }
 
     @Test

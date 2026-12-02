@@ -4,7 +4,7 @@ package com.cc3301.comicviewer.core.view
  * 解码位图的内存缓存（由 [DecodedImageCacheTest] 锁定）：**页面位图与封面位图各占一份预算**。
  *
  * 为什么必须分区（盖不住时的后果：书的封面变成灰块、要等好一会才出来）：
- * 改动前两者共用**一个** `LruCache`，容量按堆内存折算（`maxMemory/8`）。阅读器解的是整窗宽的页面位图
+ * 共用**一个** `LruCache`、容量按堆内存折算（`maxMemory/8`）时：阅读器解的是整窗宽的页面位图
  * （条漫一页 RGB_565 就是几十 MB），一次阅读就足以把缓存写满——LRU 于是把「几分钟前看过的封面」整批淘汰。
  * 返回书柜时封面必须重新取字节、重新解码（SMB/WebDAV 上就是「等好一会」），骨架于是又出现一次。
  *
@@ -23,7 +23,7 @@ package com.cc3301.comicviewer.core.view
  * （上界 = 屏上可见封面的数量 + 1，另一个是刚写入的那张）。只给可见行钉，预取窗口不钉（整窗免淘汰 = 预算失效）。
  *
  * 线程安全：解码发生在 `Dispatchers.IO` 的工作线程、查询发生在组合线程，两份额度各自加锁
- * （与改动前的 `android.util.LruCache` 同一口径）。
+ * （与 `android.util.LruCache` 同一口径）。
  */
 internal class DecodedImageCache<V>(
     /** 页面位图分区的预算（KB） */
@@ -37,7 +37,7 @@ internal class DecodedImageCache<V>(
      * 其余键（预览缩略图的按高度键）**不占名额**，但仍会和别的条目一起被淘汰。默认全都算。
      */
     pageEntryCounts: (String) -> Boolean = { true },
-    /** 一项占多少 KB（调用方按位图的 `allocationByteCount` 折算，与改动前的 `LruCache.sizeOf` 同一份口径） */
+    /** 一项占多少 KB（调用方按位图的 `allocationByteCount` 折算，与 `LruCache.sizeOf` 同一份口径） */
     sizeOfKb: (V) -> Int,
 ) {
 

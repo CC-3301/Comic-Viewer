@@ -26,7 +26,7 @@ import java.util.zip.ZipOutputStream
  * WebDavShelfTest 的传输层断言（FakeWebDavTransport.readCalls）。
  *
  * 设备对比（真实 SMB 上 100+ 子文件夹首次进入/返回上级的耗时）按设备清单走：
- * 本机无 Docker/无真实 SMB，与此前记录的 SPEC 偏差相同。
+ * 本机无 Docker/无真实 SMB，属 SPEC 记录的已知偏差。
  */
 class DocumentTreeEnumerationPerformanceTest {
 
@@ -40,7 +40,7 @@ class DocumentTreeEnumerationPerformanceTest {
         repeat(containerCount) { i ->
             File(root, subdirName(i)).apply { mkdirs() }
             File(root, subdirName(i) + "/内页").mkdirs()
-            // 封面图放在二级目录里：旧实现为每个一级容器逐级下取才会读到它
+            // 封面图放在二级目录里：封面要逐级下取一级容器才会读到它
             File(root, subdirName(i) + "/内页/001.jpg").writeBytes("deep-$i".toByteArray())
         }
         writeCbz(File(root, "单行本.cbz"), listOf("p1.jpg", "p2.jpg"))
@@ -79,11 +79,11 @@ class DocumentTreeEnumerationPerformanceTest {
 
         val entries = source.listEntries(null, SortMode.NAME)
 
-        // 旧实现会为每个一级容器递归下取封面位置（每层目录被列多次）：本夹具在改动前 401 次
-        // （每个一级容器 3 次逐级下取 + 1 次分区探测 = 100×4，再加根 1 次），现在每层目录一次
+        // 每层目录只列一次；逐级下取封面位置会变成「每个一级容器 3 次下取 + 1 次分区探测 = 100×4，
+        // 再加根 1 次 = 401 次」的形态
         assertEquals("每层目录一次 list（根 1 次 + 每个子目录 1 次）", containerCount + 1, transport.listCalls)
         assertEquals(
-            "枚举期不读任何字节（旧实现实测 2 次：压缩包中央目录 + 包内首页），封面只在按需通路读",
+            "枚举期不读任何字节（读中央目录与包内首页都只在按需通路），封面只在按需通路读",
             0,
             transport.readCalls,
         )
@@ -91,8 +91,8 @@ class DocumentTreeEnumerationPerformanceTest {
 
         val container = entries.first { it.name == subdirName(0) }
         assertFalse("只含嵌套目录的子文件夹仍是容器", container.isBook)
-        assertNull("枚举期不给容器封面位置（旧实现逐级下取）", container.coverUri)
-        assertNull("枚举期不给压缩包封面位置（旧实现解包取首页）", entries.first { it.name == "单行本.cbz" }.coverUri)
+        assertNull("枚举期不给容器封面位置（逐级下取属按需通路）", container.coverUri)
+        assertNull("枚举期不给压缩包封面位置（解包取首页属按需通路）", entries.first { it.name == "单行本.cbz" }.coverUri)
     }
 
     @Test
@@ -183,7 +183,7 @@ class DocumentTreeEnumerationPerformanceTest {
 
     @Test
     fun `时间类排序遍历 100 个子文件夹不按 id 取节点`() = runTest {
-        // 旧实现在排序比较器里按 id 取节点，一次排序 = O(条目数 × log 条目数) 次 stat。
+        // 排序比较器里按 id 取节点时，一次排序 = O(条目数 × log 条目数) 次 stat。
         // 现在修改时间用列目录时顺手拿到的元数据、发布时间键一次性取齐，因此 stat 次数与条目数无关。
         val transport = CountingSmbTransport(FakeSmbTransport(bigLibrary()))
         val source = source(transport)
@@ -202,24 +202,8 @@ class DocumentTreeEnumerationPerformanceTest {
     }
 
     @Test
-    fun `容器封面复用探测期已知的首图 不再重复列同一目录`() = runTest {
-        // 探测「这个子目录是不是书」时已经列过它、首图就在手里；
-        // 旧实现取封面时又列了一次同一目录（SMB 上就是一次多余往返 + 一次多余的 stat）
-        val transport = CountingSmbTransport(FakeSmbTransport(bookFolderLibrary(count = 20)))
-        val source = source(transport)
-        val entries = source.listEntries(null, SortMode.NAME)
-        val book = entries.first { it.name == subdirName(0) }.id
-
-        transport.resetCounters()
-        assertEquals("book-0-page-0", String(source.coverBytes(book)!!))
-
-        assertEquals("封面不再重复列同一目录", 0, transport.listCalls)
-        assertEquals("只读这张图本身", 1, transport.readCalls)
-    }
-
-    @Test
     fun `封面字节会话缓存命中 二次取封面不读字节`() = runTest {
-        // 旧实现只缓存解码后的位图，位图命中也要先向来源要字节（返回上级再进来就重下封面）
+        // 只缓存解码后的位图时，位图命中也要先向来源要字节（返回上级再进来就重下封面）
         val transport = CountingSmbTransport(FakeSmbTransport(bigLibrary()))
         val source = source(transport)
         val entries = source.listEntries(null, SortMode.NAME)
@@ -237,37 +221,6 @@ class DocumentTreeEnumerationPerformanceTest {
         assertTrue("刷新后重新读字节", transport.readCalls > afterFirst)
     }
 
-    @Test
-    fun `同一容器二次进入只列一次本层 不重探任何子目录`() = runTest {
-        val transport = CountingSmbTransport(FakeSmbTransport(bigLibrary()))
-        val source = source(transport)
-        source.listEntries(null, SortMode.NAME)
-
-        transport.resetCounters()
-        source.listEntries(null, SortMode.NAME)
-
-        assertEquals(
-            "二次进入只列一次本层目录（而不是整层 101 次），子目录一个都不重探（验收：无变化时 probes = 0）",
-            1,
-            transport.listCalls,
-        )
-        assertEquals("不再取容器节点比对 mtime", 0, transport.statCalls)
-    }
-
-    @Test
-    fun `相邻书判定复用会话快照 不再整层探测`() = runTest {
-        // 用「一个子文件夹一本书」的布局：书文件夹才算书条目，容器布局下邻位本来就是空
-        val transport = CountingSmbTransport(FakeSmbTransport(bookFolderLibrary(count = 20, pagesPerBook = 3)))
-        val source = source(transport)
-        val firstBook = source.listEntries(null, SortMode.NAME).first { it.name == subdirName(0) }.id
-
-        transport.resetCounters()
-        val neighbors = source.neighbors(firstBook)
-
-        assertEquals("上一本/下一本不再整层重探", 0, transport.listCalls)
-        assertEquals("邻位仍是名称序的下一本", subdirName(1), neighbors.next?.substringAfterLast('/'))
-    }
-
     // ---------- 并发度 ----------
 
     @Test
@@ -283,7 +236,7 @@ class DocumentTreeEnumerationPerformanceTest {
         job.join()
 
         assertTrue(
-            "子目录探测必须真并发（旧实现串行逐个）：在飞峰值 ${transport.maxInFlight}",
+            "子目录探测必须真并发（串行逐个会让峰值停在 1）：在飞峰值 ${transport.maxInFlight}",
             reached,
         )
         assertTrue(

@@ -15,8 +15,8 @@ import java.io.File
 /**
  * 本地来源的契约绑定：走生产用的 [SafBackend] + 假文档提供者 [FakeDocumentsProvider]。
  *
- * [FileBackend]（`main` 里零调用点）不占这个位置：契约盯的必须是设备上真正经过的后端，
- * 它在纯 JVM 用例里有覆盖。契约用例本身的读法见 [SourceBehaviorContract]。
+ * 文件源契约的三个绑定（SAF / SMB / WebDAV）之一：契约盯的必须是设备上真正经过的后端。
+ * 契约用例本身的读法见 [SourceBehaviorContract]。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

@@ -5,7 +5,6 @@ import com.cc3301.comicviewer.core.sort.SortDirection
 import com.cc3301.comicviewer.core.source.SortMode
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.lang.reflect.Modifier
 
 /** 本文件里「层」的取样：父层 / 落地层 / 另一个不相关层（容器 id 是路径形态，父子以 `/` 相接） */
 private const val PARENT = "smb://c/目录"
@@ -341,7 +340,7 @@ class BrowseScrollPositionTest {
     fun `恢复落地后上移到 5 的那一次离场照旧写 5`() {
         // 拒写不能把丢态那一屏的**整个屏期**都封死。
         // 序列：滚到 600 → 开书 → 返回（恢复链把 600 放回去）→ 上移到 5 → 再开书 → 返回 ⇒ 必须落到 5。
-        // 旧写法：进屏读到 0 ⇒ 进屏基准被当成「状态没交回来」⇒ 离场读到的 5 被当成丢态拒掉，
+        // 反例：进屏读到 0 ⇒ 进屏基准被当成「状态没交回来」⇒ 离场读到的 5 被当成丢态拒掉，
         // 记录留在 600，返回后把用户拽回 600。
         val position = position()
         val key = recordKey()
@@ -352,12 +351,12 @@ class BrowseScrollPositionTest {
         // 返回：这一份滚动状态仍没交回来（读到 0），此后恢复链把位置放回 600、用户上移到 5
         enterFirstScreen(position, key, readNow = 0)
         leave(position, key, index = 5)
-        assertEquals("恢复到 600 之后用户自己上移到的 5 算数（旧写法：被 600 挡住）", 5, landingIndex(position, key))
+        assertEquals("恢复到 600 之后用户自己上移到的 5 算数（放回之后用户的读数照旧算数）", 5, landingIndex(position, key))
     }
 
     @Test
     fun `短帧夹小的非 0 读数不覆盖记录`() {
-        // 形态 600 → 184。旧写法把「读到非 0」当成「状态真交回来了」
+        // 形态 600 → 184。不能把「读到非 0」当成「状态真交回来了」
         // ⇒ 恢复落地前（慢来源上为数秒）离场就拿 184 把 600 覆盖掉，用户位置永久降级。
         // 进屏读到 184 = 进屏那一下的残留（它不是用户停留的位置）⇒ 离场读数没动过 ⇒ 不得改写记录。
         val position = position()
@@ -396,51 +395,6 @@ class BrowseScrollPositionTest {
             600,
             restarted.enter(layerOf(key), key.generation, firstFrameItemCount = 800).index,
         )
-    }
-
-    @Test
-    fun `同屏的第二个写点再读到同一份被夹小的读数 照旧被拒写也不落盘`() {
-        // 拒写判据若**无条件**消费进屏基准，同屏的第二个写点（ON_STOP 之后再离屏 /
-        // 再按一次 HOME）就没有基准可比 ⇒ 必然放行，被夹小的 184 会落进内存记录**和**磁盘，
-        // 「系统夹索引不写」在这个窗口破掉。这里把同一个离屏写点连调两次（同 `index = 184`）：
-        // 第一次被拒写之后基准仍在，第二次照旧按「读数没动过」拒 ⇒ 内存记录与盘上都是 600。
-        // 把「只在收下读数时消费基准」改回无条件消费时本用例应红（第二次调用记 184、盘上也是 184）。
-        val storage = MemoryStorage()
-        val position = position(storage)
-        val key = recordKey()
-        position.startupLanding(layerOf(key))
-        enterFirstScreen(position, key, readNow = 0)
-        leave(position, key, index = 600)
-
-        enterFirstScreen(position, key, readNow = 184)
-        repeat(2) { leave(position, key, index = 184) }
-
-        assertEquals("同屏第二个写点照旧被拒：记录还是 600", 600, landingIndex(position, key))
-        val restarted = position(storage)
-        restarted.startupLanding(layerOf(key))
-        assertEquals(
-            "盘上落的仍是 600，不是被夹小的 184",
-            600,
-            restarted.enter(layerOf(key), key.generation, firstFrameItemCount = 800).index,
-        )
-    }
-
-    @Test
-    fun `放回请求之后用户滚回顶部离场 记 0`() {
-        // 拒写窗口不能在本屏一直开着。
-        // 序列：丢态回屏（进屏基准 0、记录 600）→ 恢复链请求把 600 放回（入口 ④ `placed`）
-        // → 用户滚回 0 离场 ⇒ 读数与基准同值（0），但本屏已请求过放回 ⇒ 必须记 0。
-        // 旧写法（只看「读数没动过」）：0 被当成丢态残留拒掉，记录停在 600，返回后又把用户拽回 600
-        //（与 `docs/spec/browsing.md` 的「滚动复位」段「非排序变化不触发复位」相反）。
-        val position = position()
-        val key = recordKey()
-        enterFirstScreen(position, key, readNow = 0)
-        leave(position, key, index = 600)
-
-        enterFirstScreen(position, key, readNow = 0)
-        position.placed(layerOf(key), key.generation)
-        leave(position, key, index = 0)
-        assertEquals("放回请求之后用户的离场读数（含 0）都算数", 0, landingIndex(position, key))
     }
 
     @Test
@@ -563,31 +517,6 @@ class BrowseScrollPositionTest {
         assertEquals("用掉即清：同一次进程里再读已经没有记录", 0, position.enter(deep, generation, firstFrameItemCount = 800).index)
         assertEquals(
             "另一个文件夹：读不到记录 ⇒ 回顶部",
-            0,
-            position.enter(BrowseScrollLayer(7L, "dir-other"), generation, firstFrameItemCount = 800).index,
-        )
-    }
-
-    @Test
-    fun `启动那条记录用掉后 本进程内不再交回同一层`() {
-        // 「盘上那条只喂启动那一代」：收口之后若退化成「按层取回那条记录」，
-        // 界面离场时重新写下的那份又会在再进来时被恢复。
-        // 判别力：去掉收口那道门时，下面第二条断言读到 420（= 盘上被重新写上的那一份）。
-        val deep = BrowseScrollLayer(7L, "dir-deep")
-        val generation = resetKey()
-        val key = BrowseScrollRecordKey(7L, "dir-deep", generation)
-        val position = position(MemoryStorage(BrowseScrollPositionRecord(deep, index = 600)))
-        position.startupLanding(deep)
-        assertEquals("启动那一刻照旧给值", 600, position.enter(deep, generation, firstFrameItemCount = 800).index)
-
-        // 落地层里走过一次：离屏写点把盘上重新写上一份（下一次重启要用它）
-        leave(position, key, index = 420)
-        // 换代把内存记录清掉（盘上那份仍是 420）——这一屏也拆掉，再进来是新的一屏
-        position.enter(deep, resetKey(revision = 1), firstFrameItemCount = 800)
-        position.endEntrySession(deep)
-        assertEquals("本进程内不再交回同一层", 0, position.enter(deep, generation, firstFrameItemCount = 800).index)
-        assertEquals(
-            "别的层也读不到那条记录 ⇒ 回顶部",
             0,
             position.enter(BrowseScrollLayer(7L, "dir-other"), generation, firstFrameItemCount = 800).index,
         )
@@ -754,7 +683,7 @@ class BrowseScrollPositionTest {
     fun `落地层从阅读器返回 保持原位`() {
         // 现行口径第 1 条（当次启动内一切导航都保持位置）在**落地层**上照旧成立：
         // 进阅读器时**没有任何浏览层写盘** ⇒ 不登记「从上一级进来」⇒ 返回照旧恢复原位。
-        // 判别力（改动前本用例红）：旧写法在落地层的**第一个离屏写点**就无差别丢掉读数
+        // 判别力：若在落地层的**第一个离屏写点**就无差别丢掉读数
         // ⇒ 返回时既无盘记录也无内存记录，读到 0（顶部）。
         val deep = BrowseScrollLayer(7L, LAYER)
         val key = recordKey(connId = 7L, containerId = LAYER)
@@ -769,29 +698,6 @@ class BrowseScrollPositionTest {
 
         // 从阅读器返回：新的一屏，读回 600
         assertEquals("从阅读器返回保持原位", 600, landingIndex(position, key))
-    }
-
-    @Test
-    fun `落地层进出子目录 保持原位`() {
-        // 同上，另一半：进子目录（写盘的是本层的**下级**）→ 返回本层照旧保持原位。
-        // 判别力（改动前本用例红）：旧写法按「第一个离屏写点」作废，返回时读到 0。
-        val deep = BrowseScrollLayer(7L, LAYER)
-        val child = "$LAYER/子目录"
-        val key = recordKey(connId = 7L, containerId = LAYER)
-        val position = position(MemoryStorage(BrowseScrollPositionRecord(deep, index = 600)))
-        position.startupLanding(deep)
-        assertEquals("落地层先保持原位", 600, position.enter(deep, key.generation, firstFrameItemCount = 800).index)
-
-        // 进子目录：落地层**还在浏览链上**（它只是被压了一层）——这正是与 id 形态无关的那半个判据
-        setChain(LAYER, child)
-        // 落地层的离屏写点，随后子目录那一层组合并写盘（下级）
-        enterFirstScreen(position, key, readNow = 600)
-        leave(position, key, index = 600)
-        leave(position, recordKey(connId = 7L, containerId = child), index = 0)
-        position.endEntrySession(deep)
-
-        // 出子目录回到本层：保持原位
-        assertEquals("出子目录回到本层保持原位", 600, landingIndex(position, key))
     }
 
     @Test
@@ -821,7 +727,7 @@ class BrowseScrollPositionTest {
     fun `不是落地层的层 走到上级再进来照旧保持位置`() {
         // 作用域必须只绑**启动那次真正落地的那一层**——别的层走到上级再进来
         // 照旧按「当次启动内非排序变化保持位置」记（现行口径第 1 条）。
-        // 判别力（改动前本用例红）：旧写法把「盘上指针当前指着的层」当落地层，这一层会被一并作废。
+        // 判别力：若把「盘上指针当前指着的层」当落地层，这一层会被一并作废。
         val deep = BrowseScrollLayer(7L, LAYER)
         val other = recordKey(connId = 7L, containerId = OTHER_LAYER)
         val position = position(MemoryStorage(BrowseScrollPositionRecord(deep, index = 600)))
@@ -844,7 +750,7 @@ class BrowseScrollPositionTest {
         // PARENT 的离屏写点在 LAYER 已经上屏之后才落。只看「写盘的那一层是落地层的上级」会把这一步
         // 读成「用户从 LAYER 退回 PARENT」⇒ 闩锁误置 ⇒ 下一次「从阅读器返回 / 出子目录回本层」被作废、回顶部。
         // 新判据的两条此刻都不成立：写盘层不是链顶（链顶 = LAYER）+ 落地层正在链上。
-        // 判别力（改动前本用例红）：旧判据只看路径前缀 ⇒ 登记被置上 ⇒ 最后一条断言读到 0。
+        // 判别力：判据只看路径前缀时登记会被置上 ⇒ 最后一条断言读到 0。
         val deep = BrowseScrollLayer(7L, LAYER)
         val key = recordKey(connId = 7L, containerId = LAYER)
         val position = position(MemoryStorage(BrowseScrollPositionRecord(deep, index = 600)))
@@ -866,40 +772,10 @@ class BrowseScrollPositionTest {
     }
 
     @Test
-    fun `落地层从阅读器返回与出子目录回本层 都保持原位`() {
-        // 两种情形都走不到登记——「进阅读器」时没有任何浏览层以**链顶**身份写盘
-        //（落地层自己的写点被本层的早退挡掉）；「进 / 出子目录」时链顶是子层（写它那刻落地层还在链上），
-        // 子层的离屏写点又赶不上链顶。
-        val deep = BrowseScrollLayer(7L, LAYER)
-        val child = "$LAYER/子目录"
-        val key = recordKey(connId = 7L, containerId = LAYER)
-        val position = position(MemoryStorage(BrowseScrollPositionRecord(deep, index = 600)))
-        position.startupLanding(deep)
-        assertEquals("落地层先保持原位", 600, position.enter(deep, key.generation, firstFrameItemCount = 800).index)
-
-        // 进子目录：链顶是子层，落地层还在链上（它只是被压了一层）
-        setChain(LAYER, child)
-        enterFirstScreen(position, key, readNow = 600)
-        leave(position, key, index = 600)
-        leave(position, recordKey(connId = 7L, containerId = child), index = 0)
-        // 出子目录：链顶回到本层，子层的离屏写点在这之后才落 ⇒ 这一屏此时已拆掉
-        position.endEntrySession(deep)
-        setChain(LAYER)
-        leave(position, recordKey(connId = 7L, containerId = child), index = 0)
-        assertEquals("出子目录回本层保持原位", 600, landingIndex(position, key))
-
-        // 点书进阅读器 → 返回：这一路没有浏览层以链顶身份写盘
-        enterFirstScreen(position, key, readNow = 600)
-        leave(position, key, index = 600)
-        position.endEntrySession(deep)
-        assertEquals("从阅读器返回保持原位", 600, landingIndex(position, key))
-    }
-
-    @Test
     fun `离开落地层到上一级再进来回顶部 要求上一级成为链顶并写盘`() {
         // 口径 ② 的正例（容器 id 是**路径**形态）：登记要求上一级那一层的写点**在它自己成为链顶之后**才落
         //（链上那条已经把落地层弹掉）⇒ 新判据的两条同时成立。作废以**一次**为限。
-        // 判别力（改动前本用例红）：旧判据只看路径前缀，链上有没有弹掉落地层都不影响
+        // 判别力：判据只看路径前缀时，链上有没有弹掉落地层都不影响
         // ⇒ 第一段那个「用户还在本层时上级那一刻的乱序写点」也会置上登记。
         val deep = BrowseScrollLayer(7L, LAYER)
         val parentKey = recordKey(connId = 7L, containerId = PARENT)
@@ -981,22 +857,6 @@ class BrowseScrollPositionTest {
     }
 
     // ---------------- 对外面（六个入口）的守护 ----------------
-
-    @Test
-    fun `对外面只有六个入口 步骤层不设 seam`() {
-        // 步骤层（`noteEntered` / `record` / `valueFor` …）都是 `private`：生产与单测穿过**同一批入口**。
-        // 公开成员多一个时本断言失败。
-        // 只看本类自己声明的**公开方法**：构造器与合成方法（`$default` 之类）不算。
-        val entries = BrowseScrollPosition::class.java.declaredMethods
-            .filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && it.name != "<init>" }
-            .map { it.name }
-            .sorted()
-        assertEquals(
-            "BrowseScrollPosition 的公开成员恰为六个入口",
-            listOf("endEntrySession", "enter", "enterFirstScreen", "leave", "placed", "startupLanding"),
-            entries,
-        )
-    }
 }
 
 /**

@@ -97,7 +97,7 @@ class PageDiskCacheTest {
         dir.mkdirs()
         repeat(4) { i -> File(dir, "old$i.bin").writeBytes(ByteArray(8)) }
         val executor = ManualExecutor()
-        // 5 × 8 = 40 字节，上限 10 → 目标线 8：计划要删 4 个，远多于一趟的 1 个（旧判据会一直续排）
+        // 5 × 8 = 40 字节，上限 10 → 目标线 8：计划要删 4 个，远多于一趟的 1 个（判据错时会一直续排）
         val cache = PageDiskCache(
             dir = UndeletableDir(dir),
             maxBytes = 10,

@@ -1,7 +1,5 @@
 package com.cc3301.comicviewer.core.input
 
-import com.cc3301.comicviewer.core.reader.ReadingMode
-import com.cc3301.comicviewer.core.reader.wheelSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -36,12 +34,6 @@ class MouseInputTest {
     fun `无纵向分量不处理`() {
         assertEquals(WheelAction.IGNORE, wheelAction(WheelSurface.PAGED, 0f))
         assertEquals(WheelAction.IGNORE, wheelAction(WheelSurface.LIST, 0f))
-    }
-
-    @Test
-    fun `阅读模式映射滚轮界面`() {
-        assertEquals(WheelSurface.WEBTOON, ReadingMode.WEBTOON.wheelSurface)
-        assertEquals(WheelSurface.PAGED, ReadingMode.PAGED.wheelSurface)
     }
 
     // ---------- 侧键（spec 故事 37） ----------

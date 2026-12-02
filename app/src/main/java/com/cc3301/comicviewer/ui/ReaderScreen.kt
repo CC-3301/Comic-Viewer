@@ -670,7 +670,7 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
     }
 
     // 根背景：**恒黑**——从进档（书还没落地）到就绪一路黑底，不随就绪变。
-    // 等页期间因此不会有整屏翻色（旧口径「未就绪用主题背景色」会与就绪后的黑底之间闪一下）。
+    // 等页期间因此不会有整屏翻色（「未就绪用主题背景色」会在就绪前后的黑底之间闪一下）。
     // 空态与失败文案都是白字：压在黑底上读得到。
     Box(
         Modifier
@@ -1377,7 +1377,7 @@ private fun ReaderSessionBody(
         }
         // 放大态的平移 + 双指缩放（spec 故事 33/34）：判定与落点都在 `core/reader/ZoomController`，
         // 这里只做事件翻译与喂帧。读 `PointerEventPass.Initial` —— 抢在列表内建滚动（Main 阶段、最内层）之前消费，
-        // 拖动因此不再被列表吞掉（旧写法 `transformable` 在 Main 阶段看到的是已被消费的 change，整段退出）。
+        // 拖动因此不会被列表吞掉（`transformable` 在 Main 阶段看到的是已被消费的 change，整段退出）。
         .pointerInput(host, bookId, viewportW, viewportH) {
             awaitEachGesture {
                 val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
@@ -1493,7 +1493,7 @@ private fun ReaderSessionBody(
             },
     ) {
         // 页内容那一层：整屏淡入**只包页内容**，菜单与跨书条都在它之外——页面还没出来时
-        // 点中区呼出的菜单因此**立刻看得见**（旧写法把菜单与页内容一起门控在 alpha 0 上，页到位才一起冒出来）。
+        // 点中区呼出的菜单因此**立刻看得见**（把菜单与页内容一起门控在 alpha 0 上时，页到位才一起冒出来）。
         // alpha 在 `graphicsLayer` 的 block 里读（不在组合期读）：淡入期间只失效图层，不重组这两屏。
         Box(
             Modifier

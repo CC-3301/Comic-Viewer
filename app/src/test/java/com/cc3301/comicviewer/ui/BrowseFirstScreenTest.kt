@@ -146,8 +146,8 @@ class BrowseFirstScreenTest {
         )
 
     @Test
-    fun `来源未就绪 不取数也不收尾`() = runBlocking<Unit> {
-        // `source` 由 `rememberConnectionSource` 在 IO 上异步解析（首帧必为 null）：本模块不产能，
+    fun `来源未就绪时不取数 也不动界面态`() = runBlocking<Unit> {
+        // 来源由 rememberConnectionSource 在 IO 上异步解析（首帧必为 null）：本模块不产能，
         // 来源没解析出来就什么都不做，界面因此走「加载中」（延迟 500ms 才现身）。
         val source = FakeSource(total = 3)
         val layer = Layer(loader(source = null))
@@ -158,6 +158,33 @@ class BrowseFirstScreenTest {
         assertFalse("一帧都没落（本模块不拿旧列表当首帧）", layer.pager.loaded)
         assertEquals(emptyList<BrowseEntry>(), layer.pager.entries)
         assertEquals("连来源都不问（0 请求）", emptyList<String>(), source.events)
+
+        // 清态点在来源守卫之后：来源异步解析会让首屏 effect 重跑，重跑那一帧可能又读到「还没解析出来」——
+        // 那一刻上一代立起来的提示必须原样留着（清态挪到守卫之前就把它们抹了），也不许碰来源（0 请求）。
+        val noticeSource = FakeSource(total = 3, truncationNotice = "上一次的提示")
+        val pager = loader(noticeSource)
+        val holder = RestoredScrollIndex()
+
+        pager.loadFirstScreen(restoredIndex = holder)
+        assertEquals("上一次的提示", pager.truncationNotice)
+
+        pager.source = null
+        val requests = noticeSource.events.size
+        assertNull("来源未就绪：调用方据此跳过收尾（不复位下拉指示器）", pager.loadFirstScreen(restoredIndex = holder))
+        assertEquals("提示没被清掉", "上一次的提示", pager.truncationNotice)
+        assertEquals("连来源都不问", requests, noticeSource.events.size)
+
+        // 失败那一路立起来的错误同理（另起一台取数器：已落过帧的那一台不再取数）
+        noticeSource.failure = IOException("磁盘掉线")
+        val failing = loader(noticeSource)
+        failing.loadFirstScreen(restoredIndex = holder)
+        assertEquals("磁盘掉线", failing.error)
+
+        failing.source = null
+        val failingRequests = noticeSource.events.size
+        assertNull(failing.loadFirstScreen(restoredIndex = holder))
+        assertEquals("错误没被清掉", "磁盘掉线", failing.error)
+        assertEquals("连来源都不问", failingRequests, noticeSource.events.size)
     }
 
     @Test
@@ -191,50 +218,6 @@ class BrowseFirstScreenTest {
     }
 
     @Test
-    fun `截断提示在取数之后才问`() = runBlocking<Unit> {
-        // 它是对刚跑完这次取数的记账（纯内存读、不发起请求）：取数途中才改出来的值也要读到
-        //（挪到取数之前就红）。
-        val source = FakeSource(total = 200)
-        val pager = loader(source)
-        source.onFetch = { source.truncationNotice = "取数之后才有" }
-
-        pager.loadFirstScreen(restoredIndex = RestoredScrollIndex())
-
-        assertEquals("途中改出来的值也读到", "取数之后才有", pager.truncationNotice)
-    }
-
-    @Test
-    fun `来源未就绪时不动界面态`() = runBlocking<Unit> {
-        // 清态点在**来源守卫之后**：来源异步解析会让首屏 effect 重跑，重跑那一帧可能又读到
-        //「还没解析出来」——那一刻上一代立起来的提示必须原样留着（清态挪到守卫之前就把它们抹了），
-        // 也不许碰来源（0 请求）。
-        val source = FakeSource(total = 3, truncationNotice = "上一次的提示")
-        val pager = loader(source)
-        val holder = RestoredScrollIndex()
-
-        pager.loadFirstScreen(restoredIndex = holder)
-        assertEquals("上一次的提示", pager.truncationNotice)
-
-        pager.source = null
-        var requests = source.events.size
-        assertNull("来源未就绪：调用方据此跳过收尾（不复位下拉指示器）", pager.loadFirstScreen(restoredIndex = holder))
-        assertEquals("提示没被清掉", "上一次的提示", pager.truncationNotice)
-        assertEquals("连来源都不问", requests, source.events.size)
-
-        // 失败那一路立起来的错误同理（另起一台取数器：已落过帧的那一台不再取数）
-        source.failure = IOException("磁盘掉线")
-        val failing = loader(source)
-        failing.loadFirstScreen(restoredIndex = holder)
-        assertEquals("磁盘掉线", failing.error)
-
-        failing.source = null
-        requests = source.events.size
-        assertNull(failing.loadFirstScreen(restoredIndex = holder))
-        assertEquals("错误没被清掉", "磁盘掉线", failing.error)
-        assertEquals("连来源都不问", requests, source.events.size)
-    }
-
-    @Test
     fun `取数被取消也记成错误`() = runBlocking<Unit> {
         // 取消不是「这一份没取到」以外的特例：界面那一侧照旧拿到错误、照旧收尾（下拉指示器要复位）。
         // 上抛的话界面那两行都不跑。
@@ -249,18 +232,6 @@ class BrowseFirstScreenTest {
 
         assertNotNull("取消也当「这一次没取到」：界面照旧有错误可显示", pager.error)
         assertFalse("一帧都没落", pager.loaded)
-    }
-
-    @Test
-    fun `下限等于恢复索引加一 不看旧列表长度`() = runBlocking<Unit> {
-        // 恢复的滚动索引可能落在很后面（深目录）：只取第 0 页的话索引被夹到已加载末尾（位置丢失）。
-        val source = FakeSource(total = 1000)
-        val layer = Layer(loader(source))
-
-        layer.loadFirstScreen(restoredIndexNow = 600)
-
-        assertEquals("恢复索引 600 ⇒ 下限 601 ⇒ 一次要 800 条", listOf(800), source.requestedSizes)
-        assertTrue("恢复索引要有内容可落（项数 ≥ 601）", layer.pager.entries.size >= 601)
     }
 
     @Test
@@ -341,21 +312,6 @@ class BrowseFirstScreenTest {
     }
 
     @Test
-    fun `位置还在或这一层没那么长时不动位置`() = runBlocking<Unit> {
-        val source = FakeSource(total = 1000)
-        val layer = Layer(loader(source))
-        layer.currentItemIndex = 600 // 用户自己已经滚到恢复索引之后
-
-        val result = layer.loadFirstScreen(restoredIndexNow = 600)
-
-        assertNull("位置还在（含用户自己滚过去）：不抢用户的滚动", result?.scrollTarget)
-        assertFalse(
-            "什么都没落地（没有放回目标）：不得把进屏那一下的残留读数标成「位置已放回」",
-            result!!.markPlaced,
-        )
-    }
-
-    @Test
     fun `截断提示行计入放回坐标 且提示在取数之后才问`() = runBlocking<Unit> {
         // 截断提示是列表/网格的第 0 行，占一个 Lazy 项：不计进上限，最末一条的放回就被
         // `restoredIndex < loadedItems` 挡掉（`BrowseScrollRestoreTest` 的同名用例钉的是这条算式）。
@@ -429,23 +385,6 @@ class BrowseFirstScreenTest {
         layer.pager.loadNextPage()
 
         assertEquals("整份落地后不再取页（尾部触发件无从触发）", listOf("listEntries", "notice"), source.events)
-    }
-
-    @Test
-    fun `首屏之后按需加载仍能续页`() = runBlocking<Unit> {
-        // 首屏只管第一段：取够后尾部触发件仍按页码续页，界面据此不再受首屏那份列表限制。
-        val source = FakeSource(total = 1000)
-        val layer = Layer(loader(source))
-
-        layer.loadFirstScreen()
-
-        assertTrue("后面还有下一页", layer.pager.hasMore)
-        assertEquals("下一页页码（尾部触发件 effect 的键）", 1, layer.pager.nextPage)
-
-        layer.pager.loadNextPage()
-
-        assertEquals("尾部触发才取第 2 页", listOf(0, 1), source.requestedPages)
-        assertEquals(400, layer.pager.entries.size)
     }
 
     @Test

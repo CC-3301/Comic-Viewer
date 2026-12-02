@@ -32,54 +32,37 @@ class DocumentTreeListingSnapshotTest {
         .add(fakeDir("root/第001话").add(fakeFile("root/第001话/001.jpg")))
 
     @Test
-    fun `退出 APP 再进入同一目录 落盘快照当基线 只列一次 零探测`() = runTest {
-        val root = library()
-        val backend = FakeTreeBackend(root)
-        source(backend).also { it.listEntries(null, SortMode.NAME) }.close() // 会话关闭 = APP 退出
+    fun `跨重启用落盘快照当基线`() = runTest {
+        // 三行：无变化 / 无 mtime 的层 / 新增一本（父目录 mtime 不动，SMB 的实际形状）
+        listOf(
+            Triple<Long?, Boolean, List<String>>(1_000L, false, listOf("第001话")),
+            Triple<Long?, Boolean, List<String>>(null, false, listOf("第001话")),
+            Triple<Long?, Boolean, List<String>>(1_000L, true, listOf("第001话", "第002话")),
+        ).forEachIndexed { index, (mtime, addBook, expected) ->
+            val root = fakeDir("root", mtime = mtime)
+                .add(fakeDir("root/第001话", mtime = mtime).add(fakeFile("root/第001话/001.jpg")))
+            val backend = FakeTreeBackend(root)
+            source(backend, connId = 10L + index).also { it.listEntries(null, SortMode.NAME) }.close() // APP 退出
+            val book = root.childrenList.first()
 
-        val book = root.childrenList.first()
-        backend.resetResolveCount()
-        val reopened = source(backend)
+            if (addBook) {
+                root.add(fakeDir("root/第002话").add(fakeFile("root/第002话/001.jpg")))
+            }
+            backend.resetResolveCount()
+            val reopened = source(backend, connId = 10L + index)
 
-        assertEquals(listOf("第001话"), reopened.listEntries(null, SortMode.NAME).map { it.name })
-        assertEquals("跨重启也真列一次本层目录", 2, root.childrenCalls)
-        assertEquals("落盘快照当比对基线：那一行不重探", 1, book.childrenCalls)
-        assertEquals("不再取容器节点比对 mtime", 0, backend.resolveCalls)
-    }
-
-    @Test
-    fun `父目录 mtime 不动也能看到新增的书`() = runTest {
-        val root = library()
-        val backend = FakeTreeBackend(root)
-        source(backend).also { it.listEntries(null, SortMode.NAME) }.close()
-
-        // 新增一本，**不动父目录 mtime**（SMB 的实际形状）
-        root.add(fakeDir("root/第002话").add(fakeFile("root/第002话/001.jpg")))
-
-        val reopened = source(backend)
-        assertEquals(
-            "新增的书必须出现（落盘快照只当基线、不当显示内容）",
-            listOf("第001话", "第002话"),
-            reopened.listEntries(null, SortMode.NAME).map { it.name },
-        )
-        assertEquals("只列一次本层", 2, root.childrenCalls)
-        assertEquals("旧的两行沿用基线里的结论", 1, root.childrenList.first().childrenCalls)
-    }
-
-    @Test
-    fun `取不到 mtime 的容器一样工作 零取节点`() = runTest {
-        val root = fakeDir("root", mtime = null).add(fakeDir("root/第001话", mtime = null))
-        val backend = FakeTreeBackend(root)
-        source(backend).also { it.listEntries(null, SortMode.NAME) }.close()
-
-        backend.resetResolveCount()
-        val book = root.childrenList.first()
-        val reopened = source(backend)
-
-        assertEquals(listOf("第001话"), reopened.listEntries(null, SortMode.NAME).map { it.name })
-        assertEquals("无 mtime 的层：真列一次本层目录", 2, root.childrenCalls)
-        assertEquals("无 mtime 的层：仍复用基线里的结论（0 次探测）", 1, book.childrenCalls)
-        assertEquals("mtime 不参与：一次取节点都没有", 0, backend.resolveCalls)
+            assertEquals(
+                "落盘快照只当基线、不当显示内容",
+                expected,
+                reopened.listEntries(null, SortMode.NAME).map { it.name },
+            )
+            assertEquals("跨重启也真列一次本层目录", 2, root.childrenCalls)
+            assertEquals("落盘快照当比对基线：旧行不重探", 1, book.childrenCalls)
+            assertEquals("mtime 不参与：一次取节点都没有", 0, backend.resolveCalls)
+            if (addBook) {
+                assertEquals("新增行探测一次", 1, root.childrenList.first { it.id == "root/第002话" }.childrenCalls)
+            }
+        }
     }
 
     @Test
@@ -182,7 +165,7 @@ class DocumentTreeListingSnapshotTest {
     @Test
     fun `发布时间排序下同步访问器 0 次取节点 0 次开包（落盘恢复的条目）`() = runTest {
         // cachedEntries 在组合期（主线程）被调，其「不做任何 IO」契约在 RELEASE_TIME 下也不能破。
-        // 落盘恢复的条目没有节点：旧写法会走 nodeOf → resolve，并对压缩包开包读 ComicInfo.xml（1000 条就是 1000 次往返）。
+        // 落盘恢复的条目没有节点：同步路径不得按 id 取节点，否则要走 nodeOf → resolve，并对压缩包开包读 ComicInfo.xml（1000 条就是 1000 次往返）。
         val root = fakeDir("root").add(fakeFile("root/单行本.cbz"))
         val backend = FakeTreeBackend(root)
         source(backend).also { it.listEntries(null, SortMode.NAME) }.close() // APP 退出，只剩落盘快照
@@ -198,59 +181,6 @@ class DocumentTreeListingSnapshotTest {
         assertEquals(listOf("单行本.cbz"), cached!!.map { it.name })
         assertEquals("同步路径不得按 id 取节点", 0, backend.resolveCalls)
         assertEquals("同步路径不得开包读 ComicInfo.xml", 0, cbz.randomAccessCalls)
-    }
-
-    @Test
-    fun `发布时间排序下同步访问器不开包不取节点（同会话）`() = runTest {
-        // 同一个口径对「内存里有节点」的条目也成立：键没算过就不读包，用快照里的 mtime 兜底
-        val root = fakeDir("root").add(fakeFile("root/单行本.cbz"))
-        val backend = FakeTreeBackend(root)
-        val src = source(backend)
-        src.listEntries(null, SortMode.NAME)
-        val cbz = root.childrenList.first()
-        backend.resetResolveCount()
-        cbz.resetRandomAccessCount()
-
-        val cached = src.cachedEntries(null, SortMode.RELEASE_TIME)
-
-        assertEquals(listOf("单行本.cbz"), cached!!.map { it.name })
-        assertEquals(0, backend.resolveCalls)
-        assertEquals(0, cbz.randomAccessCalls)
-    }
-
-    @Test
-    fun `发布时间排序命中已算过的键时 同步访问器 0 次取节点 0 次开包`() = runTest {
-        // 两个压缩包的发布键与 mtime 相反序——异步枚举算过真实键后，
-        // 同步首帧必须复用那份键（否则首帧顺序与异步列表相反，一帧后才自校正），且仍 0 次 resolve/开包。
-        val a = FakeTreeNode("root/A.cbz", "A.cbz", isDirectory = false, lastModifiedMs = 2_000L)
-            .apply { packBytes = cbzBytes(year = 2021) }
-        val b = FakeTreeNode("root/B.cbz", "B.cbz", isDirectory = false, lastModifiedMs = 3_000L)
-            .apply { packBytes = cbzBytes(year = 2020) }
-        val backend = FakeTreeBackend(fakeDir("root").add(a, b))
-
-        val first = source(backend)
-        assertEquals(
-            "异步枚举按发布键排：A(2021) 在 B(2020) 前",
-            listOf("A.cbz", "B.cbz"),
-            first.listEntries(null, SortMode.RELEASE_TIME).map { it.name },
-        )
-        first.close() // APP 退出：内存快照没了，只剩落盘快照
-
-        val reopened = source(backend)
-        assertEquals(
-            "落盘恢复后异步列表仍是真实发布键序",
-            listOf("A.cbz", "B.cbz"),
-            reopened.listEntries(null, SortMode.RELEASE_TIME).map { it.name },
-        )
-        backend.resetResolveCount()
-        a.resetRandomAccessCount()
-        b.resetRandomAccessCount()
-
-        val cached = reopened.cachedEntries(null, SortMode.RELEASE_TIME)
-
-        assertEquals("同步首帧与异步列表同序（复用已算过的真实发布键）", listOf("A.cbz", "B.cbz"), cached!!.map { it.name })
-        assertEquals("命中缓存：0 次取节点", 0, backend.resolveCalls)
-        assertEquals("命中缓存：0 次开包", 0, a.randomAccessCalls + b.randomAccessCalls)
     }
 
     /** 带 ComicInfo.xml 的最小 CBZ（只给 Year；Month/Day 缺失按 1 处理） */

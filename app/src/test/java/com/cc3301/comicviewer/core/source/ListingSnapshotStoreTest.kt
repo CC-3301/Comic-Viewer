@@ -212,7 +212,7 @@ class ListingSnapshotStoreTest {
     fun `字节数先到上限时同样按最后使用时间淘汰`() {
         // 单条快照的字节数由内容定（条数上限远没到）：先写一份量出实际占用，再把上限压到
         // 「两份装得下、三份装不下」，于是触发的是 listingSnapshotOverCapacity 的**字节**分支——
-        // 改动前只有条数分支被测过。
+        // 两条上界各自独立：本条只压字节，条数分支见上一条用例。
         val entries = (1..40).map { entry("id-$it", name = "名称-$it-".repeat(4)) }
         store(maxBytes = Long.MAX_VALUE).write("root", listing(*entries.toTypedArray()))
         val one = dir.listFiles().orEmpty().sumOf { it.length() }

@@ -274,7 +274,7 @@ internal class SmbSessionLifecycle<S>(
         if (isBackingOff()) throw backoffFailure()
         val attempt = nextAttempt()
         // 第 7 条规则的判据：**此前是否成功建立过**。重连路径上句柄已被丢掉，
-        // 用「句柄 != null」会把「刚被丢掉的死会话重新建起来」报成首次建连（旧实现的实际缺陷）。
+        // 用「句柄 != null」会把「刚被丢掉的死会话重新建起来」报成首次建连。
         val rebuilt = establishedBefore
         val previous = handle
         handle = null // 上一代句柄交给 opener 关（它是 CLOSE 那一段），本类先不再指向它

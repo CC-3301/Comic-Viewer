@@ -148,13 +148,12 @@ class ReaderContentReadinessTest {
      * 整屏淡入按**入口页那一页**判，不按任意页聚合。
      *
      * 并存场景：入口页（第 0 页）首帧就命中解码缓存（它的图秒出、**自己那条斜坡根本不会发生**），
-     * 而另一页是解码后才到的（它自己有一条 150ms 斜坡）。两页在整屏变实之前都报到过 ⇒ 旧口径（按任意页
-     * 聚合「有没有一张自己会淡的图」）会取 **0ms** ⇒ 秒出的入口页在整屏变实那一帧内全亮 = 硬切，
+     * 而另一页是解码后才到的（它自己有一条 150ms 斜坡）。两页在整屏变实之前都报到过 ⇒ 按任意页聚合「有没有一张自己会淡的图」会取 **0ms** ⇒ 秒出的入口页在整屏变实那一帧内全亮 = 硬切，
      * 正是要消掉的东西。按入口页判则必须补 150ms。
      *
      * 判别力：把 [ReaderContentReadiness.contentFadeMillisFor] 换回聚合读法
      * （`settledWithImage` + `imageFadesItself`）⇒ 第二条断言即红（150 → 0）。
-     * 第一段（对聚合读法的断言）是**缺陷的书面记录**：它说明这一屏的旧口径确实取 0ms。
+     * 第一段（对聚合读法的断言）是**缺陷的书面记录**：它说明这一屏的按任意页聚合口径确实取 0ms。
      */
     @Test
     fun `整屏淡入按入口页那一页判 缓存页与自淡页并存时不是 0ms`() {
@@ -163,7 +162,7 @@ class ReaderContentReadinessTest {
         readiness.onPageSettled(index = 1, hasImage = true, hasOwnFade = true) // 邻页：解码后才到、自己会淡
 
         assertEquals(
-            "书面记录缺陷：旧口径（按任意页聚合）在这一屏取 0ms —— 秒出的入口页因此硬切",
+            "书面记录缺陷：按任意页聚合的口径在这一屏取 0ms —— 秒出的入口页因此硬切",
             0,
             readerContentFadeMillis(
                 settledWithImage = readiness.settledWithImage,

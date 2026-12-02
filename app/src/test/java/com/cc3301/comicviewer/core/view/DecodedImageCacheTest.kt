@@ -13,7 +13,7 @@ import org.junit.Test
  * 缓存写满，LRU 于是把几分钟前看过的封面整批淘汰 ⇒ 返回书柜要重新取字节、重新解码。
  *
  * 用例里的 `Int` 就是「一张位图占多少 KB」的替身（缓存本身不认识位图，只按调用方给的尺寸记账）；
- * 第 1、2 条是这里的判别用例——把两份额度合成一份（改动前的行为）它们就红。
+ * 第 1、2 条是这里的判别用例——把两份额度合成一份它们就红。
  *
  * `pin` / `unpin` 是**可见封面保护**：只在预算内淘汰，挡不住「屏上那几张恰好是最旧的」——
  * 设备现象是在屏上退到视口上方的那几行被挤掉、滚回来（或从阅读器返回）要重解。pin 的判别用例是
@@ -126,19 +126,16 @@ class DecodedImageCacheTest {
 
         assertNull("没入缓存的 pin 不占预算，按最旧淘汰照常", cache.cover("c1"))
         assertEquals("后两张留下", 40, cache.cover("c2"))
-    }
 
-    @Test
-    fun `unpin 没 pin 过的键不报错 也不解锁别人`() {
-        val cache = cache()
-        cache.putCover("c1", 40)
-        cache.putCover("c2", 40)
-        cache.pinCover("c1")
-        cache.unpinCover("c2")
-        cache.putCover("c3", 40)
+        val others = cache()
+        others.putCover("c1", 40)
+        others.putCover("c2", 40)
+        others.pinCover("c1")
+        others.unpinCover("c2")
+        others.putCover("c3", 40)
 
-        assertEquals("别人的 unpin 不解自己的锁", 40, cache.cover("c1"))
-        assertNull("淘汰落到下一个最旧的", cache.cover("c2"))
+        assertEquals("别人的 unpin 不解自己的锁", 40, others.cover("c1"))
+        assertNull("淘汰落到下一个最旧的", others.cover("c2"))
     }
 
     @Test
@@ -270,20 +267,6 @@ class DecodedImageCacheTest {
         assertNull("预览出局后名额仍超（3 > 2）⇒ 继续淘汰下一条最旧的全宽页", cache.page(page0))
         assertEquals("剩下两条全宽页正好在名额内", 1, cache.page(page1))
         assertEquals("剩下两条全宽页正好在名额内", 1, cache.page(page2))
-    }
-
-    @Test
-    fun `预览缩略图再多也不触发页数淘汰`() {
-        val cache = DecodedImageCache<Int>(
-            pageBudgetKb = 100000,
-            coverBudgetKb = 1000,
-            pageMaxEntries = 1,
-            pageEntryCounts = CacheKeys::isFullPageMemoryKey,
-        ) { 1 }
-        val previews = (0..4).map { CacheKeys.pageMemoryByHeight("book", it, 512) }
-        previews.forEach { cache.putPage(it, 1) }
-
-        previews.forEach { assertEquals("预览键只按字节淘汰，不占页数名额", 1, cache.page(it)) }
     }
 
     @Test

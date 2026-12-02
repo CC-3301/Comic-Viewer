@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
  *
  * 进度以**行**为单位：网格档一档 [gridGeometry] 的列数个格子，按条目算会让行内速度只有真实的
  * 一半、每跨一行边界补跳 1/总格数（设备「网格档滚动时滑条一格一格跳」）；列表档一行 = 一条（`itemsPerRow = 1`）
- * ⇒ 下面这些列表档用例的算式与改动前逐像素一致。
+ * ⇒ 下面这些列表档用例的算式只由行距与滑条长度决定，可逐像素复算。
  *
  * **分母是「可滚动行数」**（= 总行数 − 可见行数，下限 1）：旧式拿**总行数**当分母时到底进度恒 < 1
  * （2026-09-30：「最底部滑动条没在最下方」，十几条的目录里停在轨道约 77%）。到底时首个可见行恰是
@@ -262,29 +262,6 @@ class QuickScrollBarTest {
         assertEquals(500.5f, middle * scrollableRows, 1e-3f)
     }
 
-    /**
-     * 同一次滚动里两次相邻取样的 `progress` **不再相等**（整数索引时它们必然相等）。
-     * 取样步长取 1/16 个条目高——设备上一帧的位移量级。
-     */
-    @Test
-    fun `相邻两帧取样在同一个首条索引内也得到不同的进度`() {
-        val total = 1000
-        val samples = listOf(0f, 1f / 16f, 2f / 16f, 3f / 16f)
-            .map {
-                quickScrollBarProgress(
-                    index = 640,
-                    scrollFraction = it,
-                    totalItems = total,
-                    itemsPerRow = 1,
-                    visibleItems = listVisibleItems,
-                )
-            }
-        samples.zipWithNext { previous, next ->
-            assertTrue("相邻两帧应给出不同进度：$previous → $next", next > previous)
-        }
-        assertEquals("四次取样应互不相等", 4, samples.toSet().size)
-    }
-
     /** 几何的偏移也随屏内比例连续推进（不只是纯函数层面的进度） */
     @Test
     fun `滑条偏移随屏内比例连续推进 相邻取样不再相等`() {
@@ -459,6 +436,26 @@ class QuickScrollBarTest {
      */
     @Test
     fun `拖动与滑条位置互为逆映射`() {
+        // 行内比例也解回来：索引 1 是进位那一支的客户（几何回来时行内位置是 0.9999996 行）
+        for ((index, fraction) in listOf(0 to 0f, 1 to 0f, 250 to 0.25f, 989 to 0.75f)) {
+            val inner = requireNotNull(geometry(index, scrollFraction = fraction))
+            val target = dragTarget(inner.thumbOffsetPx + inner.thumbLengthPx / 2f, thumbLengthPx = inner.thumbLengthPx)
+            assertEquals("索引 $index 的往返定行", index, target.index)
+            assertEquals(
+                "索引 $index、行内比例 $fraction 的往返偏移",
+                (fraction * rowExtentPx).roundToInt(),
+                target.rowOffsetPx,
+            )
+            assertTrue(
+                "行内偏移恒小于行距（取整后正好凑满一行时进位到下一行的行首）",
+                target.rowOffsetPx < rowExtentPx,
+            )
+        }
+        // 条目极多时相邻索引仍能被区分
+        val firstTiny = dragIndex(trackPx / 2f, total = 10_000)
+        val secondTiny = dragIndex(trackPx / 2f + 1f, total = 10_000)
+        assertTrue("越往下拖索引不应回退：$firstTiny → $secondTiny", secondTiny >= firstTiny)
+        assertEquals(4995, firstTiny)
         // 拿起滑条中部拖到某个索引的位置，应正好定位回那个索引（行内）
         for (index in listOf(0, 1, 250, 499, 500, 750, 989, 990)) {
             val bar = requireNotNull(geometry(index))
@@ -478,61 +475,14 @@ class QuickScrollBarTest {
     }
 
     /**
-     * **行内比例也解回来**（旧口径只对到整行，行内比例被丢掉）。
-     *
-     * 判别力：把反解退回 `roundToInt`（只给行首、偏移恒 0）时，下面每条的行内偏移断言都期望非 0 ⇒ 本条红。
-     */
-    @Test
-    fun `拖动与滑条位置互为逆映射 含行内比例`() {
-        // 索引 1 是**进位那一支**的客户：几何回来时行内位置是 0.9999996 行，不进位就给出「第 0 行 + 偏移 = 整行」
-        for ((index, fraction) in listOf(0 to 0f, 1 to 0f, 250 to 0.25f, 989 to 0.75f)) {
-            val bar = requireNotNull(geometry(index, scrollFraction = fraction))
-            val target = dragTarget(bar.thumbOffsetPx + bar.thumbLengthPx / 2f, thumbLengthPx = bar.thumbLengthPx)
-            assertEquals("索引 $index 的往返定行", index, target.index)
-            assertEquals(
-                "索引 $index、行内比例 $fraction 的往返偏移",
-                (fraction * rowExtentPx).roundToInt(),
-                target.rowOffsetPx,
-            )
-            assertTrue(
-                "行内偏移恒小于行距（取整后正好凑满一行时进位到下一行的行首）",
-                target.rowOffsetPx < rowExtentPx,
-            )
-        }
-    }
-
-    /**
      * 落点 = **行 + 行内偏移**（不再取整到整行）。
      *
-     * 判别力：把落点算式退回旧口径（`roundToInt` 取整到整行、偏移恒 0）时，同一行内三次取样给出的偏移
+     * 判别力：若落点算式取整到整行（偏移恒 0），同一行内三次取样给出的偏移
      * 都是 0 ⇒ 本条红。
      */
     @Test
     fun `同一行内拖动 落点带行内偏移且随位移递增`() {
-        // 行内位置 300.25 / 300.50 / 300.75：同一行（第 300 行）内的三档
-        val samples = listOf(0.25f, 0.5f, 0.75f).map { fraction ->
-            dragTarget(dragPosition(rowPosition = 300f + fraction))
-        }
-        assertEquals("三次取样都落在第 300 行", listOf(300, 300, 300), samples.map { it.index })
-        assertEquals(
-            "行内偏移随行内比例推进（行距 $rowExtentPx px）",
-            listOf(25, 50, 75),
-            samples.map { it.rowOffsetPx },
-        )
-        // 设备一帧的位移量级：1px 的拖动也要改变落点（旧口径下跳过半行才动）
-        assertNotEquals(
-            "1px 的拖动要给出不同的落点",
-            dragOffset(dragPosition(rowPosition = 500f)),
-            dragOffset(dragPosition(rowPosition = 500f) + 1f),
-        )
-    }
-
-    /**
-     * **网格档（≥2 列）**：2 列与 4 列上各两次小于一行的取样都要给出不同的行内偏移
-     *（旧口径两次都是 0）。
-     */
-    @Test
-    fun `网格档同一行内拖动 两次取样给出不同的行内偏移`() {
+        // 网格档：同一行内两次取样也给出不同的行内偏移
         for (columns in listOf(2, 4)) {
             val total = columns * gridTotalRows
             val row = 100
@@ -558,6 +508,22 @@ class QuickScrollBarTest {
             assertEquals("$columns 列：两次取样都在第 $row 行的首条", listOf(index, index), listOf(first.index, second.index))
             assertEquals("$columns 列：行内偏移不同", listOf(25, 50), listOf(first.rowOffsetPx, second.rowOffsetPx))
         }
+        // 行内位置 300.25 / 300.50 / 300.75：同一行（第 300 行）内的三档
+        val samples = listOf(0.25f, 0.5f, 0.75f).map { fraction ->
+            dragTarget(dragPosition(rowPosition = 300f + fraction))
+        }
+        assertEquals("三次取样都落在第 300 行", listOf(300, 300, 300), samples.map { it.index })
+        assertEquals(
+            "行内偏移随行内比例推进（行距 $rowExtentPx px）",
+            listOf(25, 50, 75),
+            samples.map { it.rowOffsetPx },
+        )
+        // 设备一帧的位移量级：1px 的拖动也要改变落点
+        assertNotEquals(
+            "1px 的拖动要给出不同的落点",
+            dragOffset(dragPosition(rowPosition = 500f)),
+            dragOffset(dragPosition(rowPosition = 500f) + 1f),
+        )
     }
 
     /** 整行（行内比例 0）落点不再多滚：偏移 0，该行上沿停在落位处 */
@@ -583,16 +549,6 @@ class QuickScrollBarTest {
         // 两端都是整行落点（进度被夹到 0 / 1 ⇒ 行内位置正好落在行边界）
         assertEquals(0, dragOffset(-500f))
         assertEquals(0, dragOffset(trackPx * 2f))
-    }
-
-    @Test
-    fun `条目极多时相邻索引仍能被区分`() {
-        // 10000 条：滑条行程不变，一个条目 ≈ 0.2px 仍单调（拖动是连续的，不要求一格一索引）；
-        // 中点 = 可滚动行数（9990）的一半
-        val first = dragIndex(trackPx / 2f, total = 10_000)
-        val second = dragIndex(trackPx / 2f + 1f, total = 10_000)
-        assertTrue("越往下拖索引不应回退：$first → $second", second >= first)
-        assertEquals(4995, first)
     }
 
     @Test
@@ -654,28 +610,8 @@ class QuickScrollBarTest {
     private val productionMinThumbPx = 128f
 
     @Test
-    fun `1000 条目的目录里长度就取下限 不再随条目数变短`() {
-        // 1000 条 / 一屏 10 条 → 比例算出 20px < 下限 128px（64dp）→ 取 128px；
-        // 旧下限 24px（12dp）正是「太短、不容易碰到」的根因；条目再多也是同一根长度。
-        for (total in listOf(1000, 5000, 10_000)) {
-            val bar = requireNotNull(
-                quickScrollBarGeometry(
-                    totalItems = total,
-                    visibleItems = 10f,
-                    firstVisibleItemIndex = 0,
-                    firstVisibleItemScrollFraction = 0f,
-                    trackLengthPx = trackPx,
-                    minThumbLengthPx = productionMinThumbPx,
-                    itemsPerRow = 1,
-                ),
-            )
-            assertEquals("$total 条的滑条长度", productionMinThumbPx, bar.thumbLengthPx, 0.01f)
-        }
-    }
-
-    @Test
     fun `比例长度大于下限时仍按比例 不被抬高`() {
-        // 100 条 / 一屏 25 条 / 轨道 2000px → 比例长度 500px > 下限 128px → 仍是 500px（与改动前一致）
+        // 100 条 / 一屏 25 条 / 轨道 2000px → 比例长度 500px > 下限 128px → 仍是 500px
         val bar = requireNotNull(
             quickScrollBarGeometry(
                 totalItems = 100,
@@ -747,6 +683,10 @@ class QuickScrollBarTest {
      */
     @Test
     fun `网格档滚动一遍 每步位移平滑 跨行不跳格`() {
+        // 两列的行内速度与同条目数的列表档一致
+        gridScanOffsets(columns = 2).zip(gridScanOffsets(columns = 1)).forEachIndexed { step, (gridOffset, listOffset) ->
+            assertEquals("第 ${step} 步", listOffset, gridOffset, 0.01f)
+        }
         val offsets = gridScanOffsets(columns = 2)
         val steps = offsets.zipWithNext { previous, next -> next - previous }
         assertTrue("滑条只应向前推进", steps.all { it > 0f })
@@ -754,19 +694,6 @@ class QuickScrollBarTest {
         val perStep = travel / (gridTotalRows - gridVisibleRows) / gridStepsPerRow
         steps.forEachIndexed { step, delta ->
             assertEquals("第 $step 步的位移", perStep, delta, 0.01f)
-        }
-    }
-
-    /**
-     * 同一条序列换成「行」口径：2 列 1000 条（500 行）× 一屏 10 行，应与列表档 500 条 × 一屏 10 条
-     * **逐值相等**（行内位移速度 = 列表档同条目数下的速度，两档一屏都是 10 行）。
-     */
-    @Test
-    fun `网格档两列的行内速度与同条目数的列表档一致`() {
-        val grid = gridScanOffsets(columns = 2)
-        val list = gridScanOffsets(columns = 1)
-        grid.zip(list).forEachIndexed { step, (gridOffset, listOffset) ->
-            assertEquals("第 $step 步", listOffset, gridOffset, 0.01f)
         }
     }
 

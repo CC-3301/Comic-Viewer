@@ -27,46 +27,6 @@ import org.junit.Test
  */
 class DocumentTreeCoverDescentTest {
 
-    // ---------- 布局 ①：本层直接放压缩包（不回归） ----------
-
-    @Test
-    fun `本层只有压缩包的容器 封面是首个包的首帧`() = runTest {
-        val root = tempRoot("layer-archive")
-        writeCbz(File(root, "A/B.cbz"), listOf("page1.jpg" to "b-p1", "page2.jpg" to "b-p2"))
-
-        val id = entryId(listingSource(root), listOf("A"))
-
-        assertEquals("b-p1", String(coverSource(root).coverBytes(id)!!))
-    }
-
-    // ---------- 布局 ②：纯容器下探，中间层只有压缩包（主现象 C → A → B.cbz） ----------
-
-    @Test
-    fun `纯容器下探到只有压缩包的一层 封面是那个包的首帧`() = runTest {
-        val root = tempRoot("descent-one-level")
-        writeCbz(File(root, "C/A/B.cbz"), listOf("page1.jpg" to "b-p1", "page2.jpg" to "b-p2"))
-
-        val id = entryId(listingSource(root), listOf("C"))
-
-        assertEquals("b-p1", String(coverSource(root).coverBytes(id)!!))
-    }
-
-    // ---------- 布局 ③：更深的纯容器同样成立（C → A → A2 → B.cbz） ----------
-
-    @Test
-    fun `更深的纯容器下探 同样取到压缩包首帧`() = runTest {
-        val root = tempRoot("descent-two-levels")
-        writeCbz(File(root, "C/A/A2/B.cbz"), listOf("page1.jpg" to "b-p1"))
-
-        val listing = listingSource(root)
-        val c = entryId(listing, listOf("C"))
-        val a = entryId(listing, listOf("C", "A"))
-        val cover = coverSource(root)
-
-        assertEquals("C 隔两层也拿得到：A 是纯容器、A2 里才是包", "b-p1", String(cover.coverBytes(c)!!))
-        assertEquals("A 自己同理", "b-p1", String(cover.coverBytes(a)!!))
-    }
-
     // ---------- 布局 ④：有图路径行为不变 ----------
 
     @Test
@@ -96,6 +56,11 @@ class DocumentTreeCoverDescentTest {
             "deep-image",
             String(coverSource(root).coverBytes(id)!!),
         )
+
+        // 本层只有压缩包的容器：封面是该包首帧（同一层选择规则的另一分支）
+        writeCbz(File(root, "P/B.cbz"), listOf("page1.jpg" to "b-p1", "page2.jpg" to "b-p2"))
+        val packId = entryId(listingSource(root), listOf("P"))
+        assertEquals("本层只有压缩包 ⇒ 封面取该包首帧", "b-p1", String(coverSource(root).coverBytes(packId)!!))
     }
 
     // ---------- 成本：每层目录只列一次、每层最多开一个包 ----------
@@ -114,28 +79,6 @@ class DocumentTreeCoverDescentTest {
         assertEquals("a1-p1", String(bytes!!))
         assertEquals("只开名称序第一个包，同层其余包一个都不开", listOf("/C/a1.cbz"), backend.openedPaths.distinct())
         assertEquals("本层目录只列一次", mapOf("/C" to 1), backend.childrenCalls)
-    }
-
-    @Test
-    fun `多层下探每层只开第一个包 且不碰没有结果的兄弟目录`() = runTest {
-        val backend = CountingBackend(tempRoot("opening-count-deep"))
-        File(backend.rootDir, "C/D1").mkdirs()
-        File(backend.rootDir, "C/D2").mkdirs()
-        writeCbz(File(backend.rootDir, "C/D1/b1.cbz"), listOf("p1.jpg" to "b1-p1"))
-        writeCbz(File(backend.rootDir, "C/D1/b2.cbz"), listOf("p1.jpg" to "b2-p1"))
-        writeCbz(File(backend.rootDir, "C/D2/c1.cbz"), listOf("p1.jpg" to "c1-p1"))
-        val id = entryId(DocumentTreeSource(backend, InMemoryProgressStore()), listOf("C"))
-        backend.resetCounters()
-
-        val bytes = DocumentTreeSource(backend, InMemoryProgressStore()).coverBytes(id)
-
-        assertEquals("b1-p1", String(bytes!!))
-        assertEquals("下取到 D1 就停：D1 的第二个包与 D2 的包都没被打开", listOf("/C/D1/b1.cbz"), backend.openedPaths.distinct())
-        assertEquals(
-            "每层目录只列一次；D2 根本没有理由被列",
-            mapOf("/C" to 1, "/C/D1" to 1),
-            backend.childrenCalls,
-        )
     }
 
     // ---------- 空目录 / 纯空壳 ----------

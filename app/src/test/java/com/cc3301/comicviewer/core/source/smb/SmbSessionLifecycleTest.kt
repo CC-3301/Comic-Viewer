@@ -21,17 +21,17 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * 为什么测这里而不是 `SmbjTransport`：smbj 的 `SMBClient`/`Connection`/`Session` 在单测里不可注入
  * （`SmbjTransport` 直接 new），真实建连跑不出来，把「连服务器」开成一个可替换口
- * （[SmbSessionOpener]，生产 = smbj，测试 = [FakeSmbSessionOpener]），于是原来分在
+ * （[SmbSessionOpener]，生产 = smbj，测试 = [FakeSmbSessionOpener]），于是分在
  * `SmbSessionGate` / `SmbRebuildBackoff` / `SmbSessionReporter` 三个纯类里的语义**都落到同一个模块**上，
  * 也第一次能把「跨件才成立的规则」直接跑出来（第二节）。
  *
  * 本文件四段：
  *
- * ① **闸门与代次**（搬自 `SmbSessionGateTest`，断言一字未放宽）：重建期间不放行、就绪后分批放行、
+ * ① **闸门与代次**：重建期间不放行、就绪后分批放行、
  *    名额按代次计、关闭 = 永久关闸、已就绪时重复放行不补名额；
- * ② **重建退避**（搬自 `SmbRebuildBackoffTest`，改为由「建连失败」这条真路径驱动）：
+ * ② **重建退避**（由「建连失败」这条真路径驱动）：
  *    1s → 2s → 4s 封顶 8s、窗口内一条都不尝试、成功即清零、尝试号按连续失败算；
- * ③ **打点判定**（搬自 `SmbSessionReporterTest`）：`rebuilt` 的真相是「此前成功建立过会话」，
+ * ③ **打点判定**：`rebuilt` 的真相是「此前成功建立过会话」，
  *    且只在建立成功之后打点；
  * ④ **八条跨件规则**：规则 1~7 各一条用例；规则 8（换代那一瞬最坏 2×上限）
  *    只能测到**机制**（老一代归还不计数 ⇒ 8 条同时在飞），实际设备上那一刻是否真发生不与本用例等价
@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class SmbSessionLifecycleTest {
 
-    // ---------- ① 闸门与代次（搬自 SmbSessionGateTest） ----------
+    // ---------- ① 闸门与代次 ----------
 
     @Test
     fun `默认闸位是 4`() {
@@ -269,7 +269,7 @@ class SmbSessionLifecycleTest {
         next.join(5_000)
     }
 
-    // ---------- ② 重建退避（搬自 SmbRebuildBackoffTest，由真路径驱动） ----------
+    // ---------- ② 重建退避（由真路径驱动） ----------
 
     @Test
     fun `第一次失败退避 1 秒 窗口一过就放行下一次尝试`() {
@@ -369,9 +369,15 @@ class SmbSessionLifecycleTest {
         // 时钟停在 0：窗口不会自己过去，模拟「一批读同时撞上来」
         val clock = FakeClock()
         val opener = FakeSmbSessionOpener()
-        val lifecycle = newLifecycle(opener = opener, clock = clock::read)
+        val readFailures = java.util.Collections.synchronizedList(mutableListOf<Triple<SmbReadOp, Long, Throwable>>())
+        val lifecycle = newLifecycle(
+            opener = opener,
+            clock = clock::read,
+            onReadFailed = { op, ms, _, t -> readFailures += Triple(op, ms, t) },
+        )
         lifecycle.failEstablish(opener)
         assertEquals("只有那一条失败在建会话", 1, opener.openCalls.get())
+        readFailures.clear()
 
         val thrown = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
         val done = CountDownLatch(8)
@@ -394,9 +400,15 @@ class SmbSessionLifecycleTest {
             "失败形态是「退避期内被拒」这一类（设备上判退避生效没生效就靠它）",
             thrown.all { it is SmbRebuildBackedOffException },
         )
+        assertTrue(
+            "就地失败的形态",
+            thrown.all { (it as SmbRebuildBackedOffException).kind == SmbFailureKind.OTHER },
+        )
+        assertEquals("打点与就地失败的读一对一", 8, readFailures.size)
+        assertTrue("退避期内被拒的 ms 应该≈0（不排队、不碰 socket）", readFailures.all { it.second == 0L })
     }
 
-    // ---------- ③ 打点判定（搬自 SmbSessionReporterTest） ----------
+    // ---------- ③ 打点判定 ----------
 
     @Test
     fun `首次建立报重建为假`() {
@@ -577,27 +589,6 @@ class SmbSessionLifecycleTest {
         assertEquals("重试也不该再建会话", 1, opener.openCalls.get())
     }
 
-    @Test
-    fun `规则4 退避窗口内进来的读就地失败 不排队不再建`() {
-        val clock = FakeClock()
-        val opener = FakeSmbSessionOpener()
-        val readFailures = mutableListOf<Triple<SmbReadOp, Long, Throwable>>()
-        val lifecycle = newLifecycle(
-            opener = opener,
-            clock = clock::read,
-            onReadFailed = { op, ms, _, t -> readFailures += Triple(op, ms, t) },
-        )
-        lifecycle.failEstablish(opener)
-        readFailures.clear()
-
-        val thrown = assertThrows(SmbRebuildBackedOffException::class.java) { lifecycle.read() }
-
-        assertEquals("一条都没再建", 1, opener.openCalls.get())
-        assertEquals("就地失败的形态", SmbFailureKind.OTHER, thrown.kind)
-        assertEquals("打点也只有那一条 backoff", 1, readFailures.size)
-        assertEquals("退避期内被拒的 ms 应该≈0（不排队、不碰 socket）", 0L, readFailures[0].second)
-    }
-
     // 规则 5（会话建立成功才起心跳）与规则 6（探针自己走的那次读不算用户活动）钉在
     // `SmbSessionLifecycleHeartbeatTest`：那两条的判据是**虚拟时间上的探活节奏**，
     // 与本文件「真线程 + 闩锁」的写法不是一套。
@@ -610,7 +601,7 @@ class SmbSessionLifecycleTest {
         lifecycle.read() // 第一次成功建立：报 false
 
         // 拆会话（丢句柄）+ 重建：进入 establish 之前句柄已经是空的
-        // ⇒ 用「句柄非空」判定会把这次重连报成首次建连（旧实现的实际缺陷）
+        // ⇒ 用「句柄非空」判定会把这次重连报成首次建连
         val attempts = AtomicInteger()
         lifecycle.withSession(SmbReadOp.STAT) { _ ->
             if (attempts.incrementAndGet() == 1) throw SocketException("对端断开")

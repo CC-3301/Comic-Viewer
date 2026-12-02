@@ -1,7 +1,6 @@
 package com.cc3301.comicviewer.core.source
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,32 +14,23 @@ class ProgressMathTest {
     // ---------- displayFraction / isCompleted ----------
 
     @Test
-    fun `未读完部分填充`() {
-        assertEquals(0.1f, progress(0, 10).displayFraction, 0.0001f)
-        assertEquals(0.6f, progress(5, 10).displayFraction, 0.0001f)
-        assertFalse(progress(0, 10).isCompleted)
-    }
-
-    @Test
-    fun `读到最后一页即满格读完`() {
-        assertEquals(1.0f, progress(9, 10).displayFraction, 0.0001f)
-        assertTrue(progress(9, 10).isCompleted)
-    }
-
-    @Test
-    fun `单页书读完`() {
-        assertTrue(progress(0, 1).isCompleted)
-        assertEquals(1.0f, progress(0, 1).displayFraction, 0.0001f)
-    }
-
-    @Test
-    fun `越界页码钳制`() {
-        assertEquals(1.0f, progress(15, 10).displayFraction, 0.0001f)
-        assertTrue(progress(15, 10).isCompleted)
-    }
-
-    @Test
-    fun `totalPages 防御为零`() {
+    fun `进度填充与读完判定`() {
+        // 表驱动：每行 = 页码 / 总页数 / 期望填充 / 期望读完；null 表示该行原先不判填充
+        val rows = listOf(
+            listOf(0, 10, 0.1f, false),
+            listOf(5, 10, 0.6f, false),
+            listOf(9, 10, 1.0f, true),
+            listOf(0, 1, 1.0f, true),
+            listOf(15, 10, 1.0f, true),
+        )
+        rows.forEach { row ->
+            val page = row[0] as Int
+            val total = row[1] as Int
+            val p = progress(page, total)
+            assertEquals("第 $page 页 / 共 $total 页：填充比例", row[2] as Float, p.displayFraction, 0.0001f)
+            assertEquals("第 $page 页 / 共 $total 页：读完判定", row[3] as Boolean, p.isCompleted)
+        }
+        // 总页数为 0：只判读完，不判填充（原始口径）
         assertTrue(progress(0, 0).isCompleted)
     }
 

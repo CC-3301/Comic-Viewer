@@ -35,6 +35,9 @@ class PageDisplayHeightTest {
     fun `页头与最近比例都给不出时用一屏高`() {
         // 刚进一本没打开过的书、页头也读不出：一屏高 = 1920dp
         assertEquals(1920f, pageDisplayHeightDp(1080f, null, null, 1920f), 0.01f)
+        // 宽度 0（布局首帧）时除法给不出可用高度：按退路落到一屏高，不给 0 / 无穷
+        assertEquals(1920f, pageDisplayHeightDp(0f, 2f / 3f, null, 1920f), 0.01f)
+        assertEquals(1920f, pageDisplayHeightDp(Float.NaN, 2f / 3f, null, 1920f), 0.01f)
     }
 
     @Test
@@ -44,13 +47,6 @@ class PageDisplayHeightTest {
         listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY).forEach { bad ->
             assertEquals("一屏高 $bad", PAGE_PLACEHOLDER_HEIGHT_DP, pageDisplayHeightDp(1080f, null, null, bad), 0.01f)
         }
-    }
-
-    @Test
-    fun `容器宽量不到时按一屏高摆`() {
-        // 宽度 0（布局首帧）时除法给不出可用高度：按退路落到一屏高，不给 0 / 无穷
-        assertEquals(1920f, pageDisplayHeightDp(0f, 2f / 3f, null, 1920f), 0.01f)
-        assertEquals(1920f, pageDisplayHeightDp(Float.NaN, 2f / 3f, null, 1920f), 0.01f)
     }
 
     @Test

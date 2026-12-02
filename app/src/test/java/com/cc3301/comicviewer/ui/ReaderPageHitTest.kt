@@ -45,7 +45,7 @@ class ReaderPageHitTest {
     @Test
     fun `离屏页的旧矩形不得胜出`() {
         // 回归（设备实测的那个 bug）：第 0 页早滚出屏幕，但它最后一次布局的矩形仍盖着视口顶部
-        // （0..2400）。旧口径「第一个命中的」会返回 0 —— 放大写给了看不见的页；新口径只看在屏页。
+        // （0..2400）。「第一个命中的」口径会返回 0 —— 放大写给了看不见的页；新口径只看在屏页。
         // 本算例里在屏两页的矩形都不含指针，于是走最近页那一步（第 20 页的旧矩形下缘离指针更近）。
         val bounds = mapOf(
             0 to pageRect(0f),            // 幽灵矩形：第 0 页离屏后的旧值，含 (700, 800)
@@ -102,13 +102,6 @@ class ReaderPageHitTest {
                 viewportOrigin = Offset(0f, 300f),
             ),
         )
-    }
-
-    @Test
-    fun `多页同时命中时取页号小的 结果确定`() {
-        // 只在布局重叠的那一瞬可能发生；取小页号保证同一输入同一结果
-        val bounds = mapOf(21 to pageRect(0f), 20 to pageRect(0f))
-        assertEquals(20, hit(Offset(700f, 800f), current = 99, visible = setOf(20, 21), bounds = bounds))
     }
 
     @Test

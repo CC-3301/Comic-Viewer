@@ -93,7 +93,7 @@ class StartupStoreTest {
     @Test
     fun `排序切换不改写退出时的目录层级 启动仍恢复到该层级`() {
         // 退出前停在子目录、之后切了排序档位与方向，
-        // 启动恢复的必须是那个子目录本身（旧实现会把位置改写成连接根 containerId=null）。
+        // 启动恢复的必须是那个子目录本身（改写成连接根 containerId=null 即红）。
         // 覆盖：切换全局排序不触碰 startup prefs 里的浏览位置（两个 store 各存各的），位置往返解析不变。
         // 不覆盖：柜页界面是否真的没调 recordBrowsing（仓库无 Compose UI 测试），该项由设备清单守护。
         StartupStore.recordBrowsing(LastBrowsing(connId = 7, containerId = "dir-x"))
@@ -151,7 +151,7 @@ class StartupStoreTest {
     }
 
     @Test
-    fun `旧格式（每层只有容器 id）读出来名字为空`() {
+    fun `旧数据兼容：路径缺名字段读成 null 没有链键读出空链`() {
         // 升级安装：旧版本写下的路径里没有名字那一段——读成 null（不报错、不整条作废），
         // 启动重建后标题退回既有兜底链（会话缓存 → id 末段）
         val prefs = context.getSharedPreferences("startup", Context.MODE_PRIVATE)
@@ -160,6 +160,12 @@ class StartupStoreTest {
         val path = StartupStore.browsingPath()
         assertEquals(listOf(BrowseLocation(7, "dir-sub"), BrowseLocation(7, "dir-deep")), path)
         assertEquals(listOf(null, null), path.map { it.containerName })
+
+        // 旧版本没写过顶层链这个键 ⇒ 读出来是空 ⇒ 顶层落点下面不建链，行为只由本键决定；
+        // 就算同一次 prefs 里有陈旧的浏览路径，也不拿来当链（读侧只认本键）
+        assertEquals(emptyList<BrowseLocation>(), StartupStore.topLevelBrowseChain())
+        StartupStore.recordBrowsingPath(listOf(BrowseLocation(7, null), BrowseLocation(7, "dir-old")))
+        assertEquals(emptyList<BrowseLocation>(), StartupStore.topLevelBrowseChain())
     }
 
     @Test
@@ -207,21 +213,21 @@ class StartupStoreTest {
     }
 
     @Test
-    fun `空路径落盘即清除记录`() {
+    fun `空值落盘即清除记录`() {
+        // 浏览路径：写成空 ⇒ 记录被清掉
         StartupStore.recordBrowsingPath(listOf(BrowseLocation(connId = 7, containerId = "dir-sub")))
         StartupStore.recordBrowsingPath(emptyList())
-
         assertEquals(emptyList<BrowseLocation>(), StartupStore.browsingPath())
-    }
 
-    @Test
-    fun `清掉上次停留的位置时路径一并清掉`() {
-        // 位置指向的连接已被删除时，它的路径也恢复不了
+        // 顶层链：写成空 ⇒ 记录被清掉
+        StartupStore.recordTopLevelBrowseChain(listOf(BrowseLocation(7, "dir-A")))
+        StartupStore.recordTopLevelBrowseChain(emptyList())
+        assertEquals(emptyList<BrowseLocation>(), StartupStore.topLevelBrowseChain())
+
+        // 位置指向的连接已被删除时，它的路径也恢复不了：清位置连带清路径
         StartupStore.recordBrowsing(LastBrowsing(connId = 7, containerId = "dir-x"))
         StartupStore.recordBrowsingPath(listOf(BrowseLocation(7, null), BrowseLocation(7, "dir-x")))
-
         StartupStore.clearBrowsing()
-
         assertEquals(emptyList<BrowseLocation>(), StartupStore.browsingPath())
     }
 
@@ -245,7 +251,7 @@ class StartupStoreTest {
     @Test
     fun `顶层落点跨重启可读 且优先于上次停留的目录`() {
         // 在书柜退出（浏览层是更早那个目录）⇒ 重启落书柜，而不是那个旧目录；
-        // 清掉记录后行为退回旧口径（只有「上次停留的位置」一条可用）
+        // 清掉记录后只剩「上次停留的位置」一条可用
         StartupStore.recordBrowsing(LastBrowsing(connId = 7, containerId = "dir-old"))
         StartupStore.recordTopLevel(LastTopLevel.BOOKSHELF)
 
@@ -271,7 +277,7 @@ class StartupStoreTest {
     @Test
     fun `进阅读器清顶层落点 但 lastBrowsing 与 was_reading 原封不动`() {
         // 从首页/书柜/设置经抽屉进阅读器时，那一帧已把顶层记录写成该顶层路由；
-        // 不清的话「上次停留的位置」在阅读器里退出会落到那个顶层路由，而改前的口径是落回上次停留的浏览目录。
+        // 不清的话「上次停留的位置」在阅读器里退出会落到那个顶层路由，落点应是上次停留的浏览目录。
         // 红线：清顶层键绝不许碰 lastBrowsing（开书失败的兜底要用它，见 resolveStartupRead）与 was_reading（故事 47）。
         StartupStore.recordBrowsing(LastBrowsing(connId = 7, containerId = "dir-old"))
         StartupStore.recordBrowsingPath(listOf(BrowseLocation(7, null), BrowseLocation(7, "dir-old")))
@@ -288,7 +294,7 @@ class StartupStoreTest {
             StartupStore.browsingPath(),
         )
         assertEquals(true, StartupStore.state().wasReading)
-        // 在阅读器里退出（设置=「上次停留的位置」）⇒ 回到改前的落点：上次停留的浏览目录，而不是那个顶层路由
+        // 在阅读器里退出（设置=「上次停留的位置」）⇒ 落点是上次停留的浏览目录，而不是那个顶层路由
         assertEquals(
             StartupTarget.OpenBrowser(LastBrowsing(7, "dir-old")),
             resolveStartupTarget(StartupPage.LAST_BROWSING, StartupStore.state()),
@@ -334,23 +340,6 @@ class StartupStoreTest {
             StartupStore.topLevelBrowseChain(),
         )
         assertEquals("两个键互不影响", listOf(BrowseLocation(7, null)), StartupStore.browsingPath())
-    }
-
-    @Test
-    fun `没有这份记录时读出空链（旧数据不恢复链）`() {
-        // 升级路径：旧版本没写过这个键 ⇒ 读出来是空 ⇒ 顶层落点下面不建链，行为与改前一致
-        assertEquals(emptyList<BrowseLocation>(), StartupStore.topLevelBrowseChain())
-        // 就算同一次 prefs 里有陈旧的浏览路径，也不拿来当链（读侧只认本键，见 StartupStore.topLevelBrowseChain）
-        StartupStore.recordBrowsingPath(listOf(BrowseLocation(7, null), BrowseLocation(7, "dir-old")))
-        assertEquals(emptyList<BrowseLocation>(), StartupStore.topLevelBrowseChain())
-    }
-
-    @Test
-    fun `空链落盘即清除记录`() {
-        StartupStore.recordTopLevelBrowseChain(listOf(BrowseLocation(7, "dir-A")))
-        StartupStore.recordTopLevelBrowseChain(emptyList())
-
-        assertEquals(emptyList<BrowseLocation>(), StartupStore.topLevelBrowseChain())
     }
 
     @Test

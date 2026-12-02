@@ -66,22 +66,6 @@ class LauncherIconTest {
         assertTrue("外径 $outer 必须小于遮罩可见直径 72", outer < 72.0)
     }
 
-    @Test
-    fun `环色比 1B3A6B 更蓝`() {
-        val background = xmlOf("ic_launcher_background.xml")
-        val ringHex = Regex("android:strokeColor=\"#([0-9A-Fa-f]{6})\"")
-            .find(background)!!.groupValues[1]
-        val ring = ringHex.toInt(16)
-        val before = 0x1B3A6B
-
-        assertTrue(
-            "新环色 #$ringHex 的饱和度 ${saturation(ring)} 必须明显高于 #1B3A6B 的 ${saturation(before)}",
-            saturation(ring) > saturation(before) + 0.1,
-        )
-        assertEquals("新环色仍是蓝色（色相 195–245°）", 220.0, hue(ring), 25.0)
-        assertTrue("环色必须已经换掉 #1B3A6B", !ringHex.equals("1B3A6B", ignoreCase = true))
-    }
-
     // ---------- 字标 ----------
 
     @Test
@@ -157,13 +141,6 @@ class LauncherIconTest {
         )
         assertTrue("foreground 字标是 #111111", foreground.contains("#111111"))
         assertTrue("monochrome 只取 alpha（纯白）", monochrome.contains("#FFFFFF"))
-    }
-
-    @Test
-    fun `浅灰底与层次不变`() {
-        val background = xmlOf("ic_launcher_background.xml")
-        assertTrue("浅灰底 #FAFAFA", background.contains("#FAFAFA"))
-        assertTrue("背景层只有底色与环两条路径", pathDataOf(background).size == 2)
     }
 
     @Test

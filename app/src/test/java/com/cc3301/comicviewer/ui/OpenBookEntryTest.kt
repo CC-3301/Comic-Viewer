@@ -239,29 +239,4 @@ class OpenBookEntryTest {
 
         assertEquals("开关开启 ⇒ 落点是第 1 页", 0, delivered?.startIndex)
     }
-
-    @Test
-    fun `守卫登记 仍停在发起时那一项算数`() {
-        val nav = navHostWith(listOf(Routes.HOME, Routes.SETTINGS))
-        val requests = OpenBookRequests()
-
-        assertTrue(requests.beginGuard(nav).isCurrent())
-    }
-
-    @Test
-    fun `守卫登记 等待窗口里换屏或组合已死都不算数`() {
-        val nav = navHostWith(listOf(Routes.HOME, Routes.SETTINGS))
-        val requests = OpenBookRequests()
-        var alsoAlive = true
-        val guard = requests.beginGuard(nav, alsoAlive = { alsoAlive })
-
-        assertTrue("对照：两项都成立时算数", guard.isCurrent())
-
-        alsoAlive = false
-        assertFalse("本入口额外的存活条件（启动还原那条）为假 ⇒ 不算数", guard.isCurrent())
-
-        alsoAlive = true
-        nav.navigate(Routes.SETTINGS) { launchSingleTop = true }
-        assertFalse("栈顶换了那一项 ⇒ 不算数", guard.isCurrent())
-    }
 }

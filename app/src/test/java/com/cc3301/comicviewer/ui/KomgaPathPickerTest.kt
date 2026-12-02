@@ -26,7 +26,7 @@ class KomgaPathPickerTest {
     private val seriesPath = KomgaBrowsePaths.format(KomgaBrowsePath.Series)
     private val collectionsPath = KomgaBrowsePaths.format(KomgaBrowsePath.Collections)
 
-    /** 服务器上 1200 条、每页 500 ⇒ 改动前会连问 3 页；改动后首屏只问 1 页 */
+    /** 服务器上 1200 条、每页 500 ⇒ 首屏只问 1 页（连问 3 页即红） */
     private fun manySeries(count: Int = 1200) =
         (1..count).map { KomgaSeries(id = "s$it", title = "Series $it", booksCount = 1) }
 

@@ -17,14 +17,11 @@ class ReadingModeTest {
     }
 
     @Test
-    fun `方向默认左到右 未知键回退`() {
+    fun `方向默认左到右 未知键回退 仅右到左反转横向布局`() {
         assertEquals(PageDirection.LTR, PageDirection.fromKey(null))
         assertEquals(PageDirection.LTR, PageDirection.fromKey("xxx"))
         assertEquals(PageDirection.RTL, PageDirection.fromKey(PageDirection.RTL.key))
-    }
 
-    @Test
-    fun `仅右到左反转横向布局`() {
         assertFalse(PageDirection.LTR.reverseLayout)
         assertTrue(PageDirection.RTL.reverseLayout)
     }

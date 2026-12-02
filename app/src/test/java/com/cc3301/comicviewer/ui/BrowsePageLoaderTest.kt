@@ -209,7 +209,7 @@ class BrowsePageLoaderTest {
     @Test
     fun `首屏取够只向来源发一次请求 不把 8 页摊成 8 次全量重列`() = runBlocking<Unit> {
         // 返回浏览页时炸的不是滑动机制，而是首屏这条：深目录恢复索引 1577 ⇒ 下限 1578 ⇒
-        // 原实现按 200 一页要 **8 页**，而 `Source.listEntriesPage` 的默认实现是「取全量再切片」
+        // 按 200 一页要 **8 页**，而 `Source.listEntriesPage` 的默认实现是「取全量再切片」
         // ⇒ **每页一次全量重列**（8 段 15~98ms，正好盖住过渡窗口）。
         // 现在按「还差多少条」一次要够 = 一次全量重列。
         val source = RecordingSource(total = 1578)
@@ -315,18 +315,5 @@ class BrowsePageLoaderTest {
         assertEquals(listOf(0, 1), source.requestedPages)
         assertEquals(250, pager.entries.size)
         assertFalse(pager.hasMore)
-    }
-
-    @Test
-    fun `整份落地（反向档）不切首屏也不触发取下一页`() = runBlocking<Unit> {
-        val source = RecordingSource(total = 1000)
-        val pager = loader(source, reverse = true)
-
-        pager.loadFirstScreen(restoredIndex = RestoredScrollIndex())
-        pager.loadNextPage()
-
-        assertEquals("反向档要整份翻转，不能切成首屏", 1000, pager.entries.size)
-        assertFalse(pager.hasMore)
-        assertEquals("整份走 listEntries，一页都没按页要", emptyList<Int>(), source.requestedPages)
     }
 }

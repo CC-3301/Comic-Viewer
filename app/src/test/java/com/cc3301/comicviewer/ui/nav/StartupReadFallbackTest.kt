@@ -9,17 +9,13 @@ import com.cc3301.comicviewer.core.source.DocumentTreeSource
 import com.cc3301.comicviewer.core.source.FakeTreeBackend
 import com.cc3301.comicviewer.core.source.FakeTreeNode
 import com.cc3301.comicviewer.core.source.InMemoryProgressStore
+import com.cc3301.comicviewer.core.source.PageData
 import com.cc3301.comicviewer.core.source.SortMode
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.fakeDir
 import com.cc3301.comicviewer.core.source.fakeFile
-import com.cc3301.comicviewer.core.source.fs.FileBackend
 import com.cc3301.comicviewer.core.source.smb.SmbException
 import com.cc3301.comicviewer.core.source.smb.SmbFailureKind
-import java.io.File
-import java.nio.file.Files
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -34,8 +30,8 @@ import org.junit.Test
  * `IllegalArgumentException("不是一本书：<本机绝对路径>")` → 界面原样显示（本机绝对路径）且人停在阅读器里。
  * 现在导航前先试开一次：不是书就**回落到浏览层**（优先上次停留的位置，其次这个 id 自己——它正是那个容器）。
  *
- * 本文件用**真来源**（[DocumentTreeSource]，内存后端 / 本地临时目录）钉 AC 那条路径，用最小假体钉两侧边界：
- * 0 页的书算书（空压缩包 → 中文空态，不回落到浏览层）、传输故障不算「不是书」（保留重试路径）。
+ * 本文件用**真来源**（[DocumentTreeSource]，内存后端）钉 AC 那条路径，用最小假体钉两侧边界：
+ * 0 页的书算书（0 页句柄 → 中文空态，不回落到浏览层）、传输故障不算「不是书」（保留重试路径）。
  */
 class StartupReadFallbackTest {
 
@@ -63,6 +59,18 @@ class StartupReadFallbackTest {
     /** 真实但空的来源：当假体的 delegate 用 */
     private fun emptySource(): Source =
         DocumentTreeSource(FakeTreeBackend(fakeDir("root")), InMemoryProgressStore())
+
+    /** 0 页句柄：压缩包里没有图片时的形状（界面据此显示中文空态） */
+    private class ZeroPageBookHandle(override val id: String) : BookHandle {
+        override val pageCount: Int = 0
+        override suspend fun loadPage(index: Int): PageData = error("0 页的书没有第 " + index + " 页")
+        override suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray = error("0 页的书没有第 " + index + " 页")
+    }
+
+    /** 只改 `openBook` 的来源假体：交出一个 0 页句柄（不依赖真实压缩包与文件系统后端） */
+    private class ZeroPageBookSource(private val delegate: Source) : Source by delegate {
+        override suspend fun openBook(bookId: String): BookHandle = ZeroPageBookHandle(bookId)
+    }
 
     @Test
     fun `上次阅读的目录已变成容器：回落到浏览层 不进阅读器`() = runTest {
@@ -126,17 +134,11 @@ class StartupReadFallbackTest {
 
     @Test
     fun `0 页的书算书：照常进阅读器（界面给中文空态）`() = runTest {
-        // 空/坏压缩包是书，只是包里没有图片（空书口径：0 页句柄）——不能误判成「不是书」而回落
-        val root = Files.createTempDirectory("startup-read-empty-book").toFile()
-        ZipOutputStream(File(root, "empty.cbz").outputStream()).use { zip ->
-            zip.putNextEntry(ZipEntry("readme.txt"))
-            zip.write("not-image".toByteArray())
-            zip.closeEntry()
-        }
-        val local = DocumentTreeSource(FileBackend(root), InMemoryProgressStore())
-        val emptyBook = LastRead(connId, File(root, "empty.cbz").absolutePath)
+        // 空/坏压缩包是书，只是包里没有图片（空书口径：0 页句柄）——不能误判成「不是书」而回落。
+        // 包内没有图片这个事实由来源层负责（见 core/source 的压缩包用例）；本接缝只判「0 页仍算书」。
+        val emptyBook = LastRead(connId, "root/empty.cbz")
 
-        val outcome = resolveStartupRead(local, emptyBook, lastBrowsing)
+        val outcome = resolveStartupRead(ZeroPageBookSource(emptySource()), emptyBook, lastBrowsing)
 
         assertEquals(StartupTarget.OpenReader(emptyBook), outcome.target)
         assertNull("0 页的书不算回落，不提示", outcome.notice)

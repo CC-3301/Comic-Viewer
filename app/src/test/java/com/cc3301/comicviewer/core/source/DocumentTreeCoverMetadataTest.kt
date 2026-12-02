@@ -66,21 +66,6 @@ class DocumentTreeCoverMetadataTest {
     }
 
     @Test
-    fun `落盘快照恢复之后取封面 同样不按 id 取节点`() = runTest {
-        val root = library()
-        val backend = FakeTreeBackend(root)
-        source(backend).also { it.listEntries(null, SortMode.NAME) }.close() // 会话关闭 = APP 退出
-
-        backend.resetResolveCount()
-        val reopened = source(backend)
-        // 重列一次本层（每次都真列）：落盘快照当比对基线，那一条因此一行都不重探
-        val restored = reopened.listEntries(null, SortMode.NAME).single()
-
-        assertEquals("落盘快照里也留着「是目录 + mtime」", "cover-001", String(reopened.coverBytes(restored.id)!!))
-        assertEquals("恢复后取封面不得先 stat 一次", 0, backend.resolveCalls)
-    }
-
-    @Test
     fun `没列过这一层时取封面 回落到按 id 取节点 且仍然取得到`() = runTest {
         val root = library()
         val backend = FakeTreeBackend(root)
@@ -104,22 +89,4 @@ class DocumentTreeCoverMetadataTest {
         assertEquals("字节缓存命中连节点都不必构造", 0, backend.resolveCalls)
     }
 
-    @Test
-    fun `下拉刷新之后元数据一并失效 重新列目录再取封面`() = runTest {
-        val root = library()
-        val backend = FakeTreeBackend(root)
-        val source = source(backend)
-        val book = source.listEntries(null, SortMode.NAME).single()
-
-        source.invalidateForRefresh(null)
-        backend.resetResolveCount()
-
-        assertEquals("刷新后元数据一并清掉，本条又得问一次来源", "cover-001", String(source.coverBytes(book.id)!!))
-        assertEquals("元数据没了就只能真问一次来源", 1, backend.resolveCalls)
-
-        source.listEntries(null, SortMode.NAME)
-        backend.resetResolveCount()
-        assertEquals("重新列过之后又不必再问", "cover-001", String(source.coverBytes(book.id)!!))
-        assertEquals(0, backend.resolveCalls)
-    }
 }

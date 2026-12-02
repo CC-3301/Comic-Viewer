@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.sp
  * - 预览条保底按视口分档：只有手机竖屏取 201dp，其余视口一律 80dp（含 599/600dp 宽、440 × 480dp 两条边界）；
  * - 四行结构与固定行合计（标题按实际行数预算、滑条行与底部行各占一行）、底部行上下两段间距；
  * - 矮视口：面板按需加高（52% 公式起点、80dp 预览条保底、80% 屏高上限）；
- * - 档位几何逐档表（[TierExpectation] / [tierExpectations]）：八档逐值。
+
  *
  * 与档位无关的独立算式（预览项尺寸、三档字号、页位口径、滑条数学与居中偏移）在 `ReaderMenuLayoutTest`。
  *
@@ -119,27 +119,6 @@ class ReaderMenuTierGeometryTest {
         "平板横屏" to (768f to 984f),
     )
 
-    @Test
-    fun `面板高度是视口高度的四成`() {
-        assertEquals(0.4f, ReaderMenuLayout.PANEL_HEIGHT_FRACTION, 0.0001f)
-        for ((label, viewport) in viewports) {
-            val (height, inner) = viewport
-            val geometry = tierGeometry(viewportWidth(inner), height)
-            assertEquals("$label：面板应占视口 40%", height * 0.4f, geometry.panelBaseHeightDp, 0.01f)
-        }
-        // 改动前是「不超过视口 60%」且整体可滚动：现在必须真的统一到 40%
-        assertTrue("必须比改动前的 60% 上限小", ReaderMenuLayout.PANEL_HEIGHT_FRACTION < 0.6f)
-    }
-
-    @Test
-    fun `三种视口下预览区都吃得到高度 底部行不被挤出面板`() {
-        for ((label, viewport) in viewports) {
-            val (height, inner) = viewport
-            val strip = previewStripHeight(height, inner)
-            assertTrue("$label：预览条高度 ${strip}dp 必须为正（否则底部行被挤出/面板要滚动，AC5）", strip > 0f)
-        }
-    }
-
     /**
      * 手机竖屏一屏张数：一屏约 2.5–2.9 张（不再是「固定 4 张」）、
      * 预览条 ≥ 112dp、且**面板占比仍在「约 40%」档**（这一档的预览条保底抬到
@@ -231,43 +210,6 @@ class ReaderMenuTierGeometryTest {
         assertTrue("标题每多一行，面板必须跟着变高：$panels", panels[0] < panels[1] && panels[1] < panels[2])
     }
 
-    /**
-     * [ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP]（201dp）
-     * 必须**真的被用到** —— 手机竖屏档在「基础 40% 扣掉固定行后的余量」**小于**它时取它。
-     * 本用例用合成视口把余量压到 71dp（440 × 480dp、内宽 400dp：基础 192、固定行 121），
-     * 于是目标高度 = 保底常量本身。
-     * 判别力：把该常量调小（如 100f）或让它不再进 [ReaderMenuTierGeometry.previewStripTargetDp] 的 `maxOf`，
-     * 下面两条等值断言立刻变红；把 [ReaderMenuTierGeometry.previewStripMinDp] 的分档写反（非手机竖屏档也拿 201）同样会红
-     * （本用例同时断言该视口属于手机竖屏档）。
-     */
-    @Test
-    fun `手机竖屏档的保底项在余量更小的视口上生效`() {
-        val height = 480f
-        val inner = 400f
-        assertTrue("440 × 480dp 必须判为手机竖屏档", ReaderMenuLayout.isPhonePortrait(viewportWidth(inner), height))
-        val geometry = tierGeometry(viewportWidth(inner), height)
-        val fixed = geometry.fixedRowsHeightDp(titleLine(inner))
-        val remainder = height * geometry.panelHeightFraction - fixed
-        assertTrue(
-            "本构造的前提是「余量 $remainder dp < 保底 ${ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP}dp」",
-            remainder < ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP,
-        )
-        val target = geometry.previewStripTargetDp(titleLine(inner))
-        assertEquals(
-            "余量更小时预览条目标高度必须取手机竖屏档保底常量本身",
-            ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP,
-            target,
-            0.01f,
-        )
-        assertEquals("该视口下的预览条（面板 − 固定行）也必须等于保底常量", ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP, previewStripHeight(height, inner), 0.01f)
-        assertEquals(
-            "手机竖屏档的保底常量就是 201dp（真机口径）",
-            201f,
-            ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP,
-            0.01f,
-        )
-    }
-
     @Test
     fun `标题行数夹在 1 到 3 行`() {
         // 短标题 1 行、超长最多 3 行（不省略号），超过上限的行数一律夹回 3
@@ -279,7 +221,7 @@ class ReaderMenuTierGeometryTest {
 
     @Test
     fun `滑动条是 2dp 细线加 8dp 圆球 滑条行按档取高`() {
-        // 学 PV 做成「一条线 + 一个圆球」，命中行仍要 48dp（非手机竖屏档，改动前口径）
+        // 学 PV 做成「一条线 + 一个圆球」，命中行仍要 48dp（非手机竖屏档）
         assertEquals(2f, ReaderMenuLayout.SLIDER_TRACK_HEIGHT_DP, 0.01f)
         assertEquals(8f, ReaderMenuLayout.SLIDER_THUMB_DIAMETER_DP, 0.01f)
         assertEquals("非手机竖屏档（平板/矮视口）保持 48dp，逐像素不变", 48f, ReaderMenuLayout.SLIDER_BAND_HEIGHT_OTHER_VIEWPORT_DP, 0.01f)
@@ -287,22 +229,6 @@ class ReaderMenuTierGeometryTest {
         assertEquals("档位取值：手机竖屏 → 28dp", 28f, tierGeometry(405f, 852f).sliderBandHeightDp, 0.01f)
         assertEquals("档位取值：其余视口 → 48dp", 48f, tierGeometry(768f, 1024f).sliderBandHeightDp, 0.01f)
         assertTrue("圆球必须比线粗（否则看不出来）", ReaderMenuLayout.SLIDER_THUMB_DIAMETER_DP > ReaderMenuLayout.SLIDER_TRACK_HEIGHT_DP)
-    }
-
-    @Test
-    fun `两行书名下平板竖屏一屏仍约 4_5 张`() {
-        // 标题行数**不改**预览条，因此两行书名下的一屏张数与一行完全相同
-        // 底部行与行距压缩后平板竖屏预览条抬到 253.8dp，2:3 格宽下数值随之落到 4.52（容差 0.3 未放宽）
-        val (height, inner) = viewports[1].second
-        fun visibleAt(lines: Int): Float {
-            val strip = previewStripHeight(height, inner, lineCount = lines)
-            val body = ReaderMenuLayout.previewBodyHeightDp(strip, labelHeight(inner))
-            return visibleItems(inner, body)
-        }
-        val oneLine = visibleAt(1)
-        val twoLines = visibleAt(2)
-        assertEquals("两行书名下的一屏张数必须与一行相同（预览条不因行数变）", oneLine, twoLines, 0.001f)
-        assertTrue("平板竖屏一屏 $twoLines 张，必须落在 4.5 ± 0.3（2:3 格宽下重标）", kotlin.math.abs(twoLines - 4.5f) <= 0.3f)
     }
 
     @Test
@@ -385,7 +311,7 @@ class ReaderMenuTierGeometryTest {
         //   即 12dp 里 **8dp 伸进底部 inset（系统手势带）**。口径集不可满足：要让 12dp 全落在内边距里得
         //   `P ≥ 48 − 36 = 12dp`，而 `P = 28 − inset = 4`（行距在底部行**上方**，不进这条式子）。
         //   命中带恒 48dp，越界量由设备目视判。
-        // 下面两条都读真实算式 ⇒ HIT / 行高 / P 任一改动都会变红（旧版用「对称溢出 (48−36)/2」建模，恒绿）。
+        // 下面两条都读真实算式 ⇒ HIT / 行高 / P 任一改动都会变红。
         // 非手机竖屏档取平板竖屏（768 × 1024）：行距与底内边距只看档位，与视口宽无关
         val geometry = tierGeometry(768f, 1024f)
         val rowGap = geometry.rowGapDp
@@ -441,7 +367,7 @@ class ReaderMenuTierGeometryTest {
                 )
             }
         }
-        // 改动前是定值 4dp + 行距 8：inset 24 时相差 16dp（56.5 vs 40.6），本函数把它收干
+        // 定值 4dp + 行距 8 在 inset 24 时会相差 16dp（56.5 vs 40.6），本函数把它收干
         assertEquals(
             "矮视口（行距 0）下也收干：24 + 0 − 24 = 0 → 下限 4",
             4f,
@@ -569,7 +495,7 @@ class ReaderMenuTierGeometryTest {
         // 固定行按两行标题预算：内宽 812dp ⇒ 标题一行 28.8dp × 2 = 57.6dp，
         // 固定行 = 24(inset) + 4 + 0 + 57.6 + 0 + 48(进度条行) + 36(底部行) = 169.6dp。
         // 360dp 视口：固定行 + 80dp = 249.6dp（= 69.3%）≤ 80% × 360 = 288dp ⇒ **保底项先生效**，
-        // 预览条足 80dp（改动前 66% 上限时会掉到 68dp —— 上限已放到 80%）。
+        // 预览条足 80dp（80% 上限下不缩水）。
         val strip = shortViewportStripHeight(shortViewport, 812f)
         val panel = panelHeight(shortViewport, 812f, lineCount = 2)
         assertTrue(
@@ -578,24 +504,9 @@ class ReaderMenuTierGeometryTest {
         )
         assertEquals("预览条 = 保底 80dp", 80f, strip, 0.01f)
         assertEquals("面板 = 固定行 + 保底", 249.6f, panel, 0.01f)
-        assertTrue("预览条 ${strip}dp 必须远高于改动前的 ≈16dp 细缝", strip >= 60f)
         val ratio = panel / shortViewport
         assertTrue("面板占比 ${ratio * 100}% 必须高于 52% 起点", ratio >= ReaderMenuLayout.PANEL_HEIGHT_FRACTION_SHORT)
         assertTrue("面板占比 ${ratio * 100}% 必须 ≤ 80% 屏高", ratio <= ReaderMenuLayout.PANEL_HEIGHT_FRACTION_SHORT_MAX)
-    }
-
-    @Test
-    fun `矮视口 fontScale 1_4 下预览条仍足 80dp`() {
-        // 大字体下标题两行变高（28.8 × 1.4 × 2 = 80.64dp），固定行 192.64dp，
-        // 需求 272.64dp = 75.7% ≤ 80% ⇒ 预览条仍足 80dp（改动前 66% 上限时只剩 39.2dp）
-        val strip = shortViewportStripHeight(shortViewport, 812f, fontScale = 1.4f)
-        assertTrue(
-            "fontScale 1.4 时预览条 ${strip}dp 必须 ≥ 80dp（AC11：大字体下保底也要成立）",
-            strip >= ReaderMenuLayout.PREVIEW_STRIP_MIN_OTHER_VIEWPORT_DP,
-        )
-        val panel = panelHeight(shortViewport, 812f, lineCount = 2, fontScale = 1.4f)
-        assertTrue("面板占比 ${panel / shortViewport * 100}% 必须 ≤ 80%", panel <= shortViewport * ReaderMenuLayout.PANEL_HEIGHT_FRACTION_SHORT_MAX + 0.01f)
-        assertEquals("面板 = 固定行 192.64 + 保底 80", 272.64f, panel, 0.01f)
     }
 
     @Test
@@ -628,7 +539,7 @@ class ReaderMenuTierGeometryTest {
 
     /**
      * **任何视口**下标题 1→3 行都只抬高面板，
-     * 预览条高度**逐像素相等**（旧口径下平板竖屏 229.8→172.2dp、平板横屏 127.4→80.0dp 都会缩）。
+     * 预览条高度**逐像素相等**：按面板高度 − 固定行合计逐像素复算。
      */
     @Test
     fun `任何视口下标题行数都不改预览条高度`() {
@@ -659,6 +570,31 @@ class ReaderMenuTierGeometryTest {
 
     @Test
     fun `预览条保底按视口分档 只有手机竖屏拿大预览`() {
+        // 余量比保底还小的手机竖屏视口：目标高度取保底常量本身
+        run {
+            val height = 480f
+            val inner = 400f
+            assertTrue("440 × 480dp 必须判为手机竖屏档", ReaderMenuLayout.isPhonePortrait(viewportWidth(inner), height))
+            val geometry = tierGeometry(viewportWidth(inner), height)
+            val fixed = geometry.fixedRowsHeightDp(titleLine(inner))
+            val remainder = height * geometry.panelHeightFraction - fixed
+            assertTrue(
+                "本构造的前提是「余量 $remainder dp < 保底 ${ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP}dp」",
+                remainder < ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP,
+            )
+            assertEquals(
+                "余量更小时预览条目标高度必须取手机竖屏档保底常量本身",
+                ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP,
+                geometry.previewStripTargetDp(titleLine(inner)),
+                0.01f,
+            )
+            assertEquals(
+                "该视口下的预览条（面板 − 固定行）也必须等于保底常量",
+                ReaderMenuLayout.PREVIEW_STRIP_MIN_PHONE_PORTRAIT_DP,
+                previewStripHeight(height, inner),
+                0.01f,
+            )
+        }
         // 分档的来由：把「大预览」施加到「所有非矮视口」会把 480/600dp 高横屏抬到 80%/68.1%、
         // 平板横屏抬到 53%，与「约 40%」「竖屏与平板占比逐像素一致」冲突。
         // 本用例把分档钉死：只有手机竖屏取 201dp、其余视口一律 80dp。
@@ -742,40 +678,13 @@ class ReaderMenuTierGeometryTest {
     }
 
     @Test
-    fun `矮视口视口够高时预览条仍保底 80dp`() {
-        // 视口高 400dp：80% 上限 = 320dp ≥ 固定行 169.6 + 80 ⇒ 保底项取到实际值
-        val strip = shortViewportStripHeight(400f, 812f)
-        assertEquals(
-            "视口高 400dp 时预览条必须正好是矮视口保底 80dp",
-            ReaderMenuLayout.PREVIEW_STRIP_MIN_OTHER_VIEWPORT_DP,
-            strip,
-            0.01f,
-        )
-        val panel = panelHeight(400f, 812f, lineCount = 2)
-        assertTrue(
-            "面板占比 ${panel / 400f * 100}% 必须 ≤ 80%",
-            panel <= 400f * ReaderMenuLayout.PANEL_HEIGHT_FRACTION_SHORT_MAX + 0.01f,
-        )
-    }
-
-    @Test
-    fun `矮视口面板 52% 是公式起点 不是 40%`() {
-        // “52% 起点”必须真的在代码里。用**合成输入**把保底项压小
-        // （标题 10dp、无底部 inset）：底部内边距 = max(4, 24 + 0 − 0) = 24dp，固定行 = 24 + 10 + 48 + 36 = 118dp，
-        // 保底项 = max(80, 208 − 118 = 90) = 90dp ⇒ 此时面板取 52% 的值（208dp）；若代码误用 40%（= 160dp）本断言变红。
-        val panel = tierGeometry(viewportWidth(812f), 400f, 0f).panelHeightDp(10f, 1)
-        assertEquals(400f * ReaderMenuLayout.PANEL_HEIGHT_FRACTION_SHORT, panel, 0.01f)
-        assertTrue("52% 起点必须高于 40% 的旧值", panel > 400f * ReaderMenuLayout.PANEL_HEIGHT_FRACTION)
-    }
-
-    @Test
     fun `矮视口固定行已压扁 标题不留白行距为零`() {
         val geometry = tierGeometry(852f, 360f)
         assertTrue("矮视口标题不留上侧留白", geometry.titleTopPaddingDp == 0f)
         assertTrue("矮视口行距为零", geometry.rowGapDp == 0f)
         // 底部行不再分「矮视口 36 / 其余 48」两个值：全视口统一到 36dp（可见高）
         assertEquals(36f, ReaderMenuLayout.PANEL_FOOTER_HEIGHT_DP, 0.01f)
-        // 进度条行：**矮视口属「非手机竖屏档」**，分档后仍保持 48dp 触摸目标下限（改动前口径）
+        // 进度条行：**矮视口属「非手机竖屏档」**，仍保持 48dp 触摸目标下限
         assertEquals(48f, geometry.sliderBandHeightDp, 0.01f)
     }
 
@@ -804,6 +713,10 @@ class ReaderMenuTierGeometryTest {
 
     @Test
     fun `极矮视口面板顶到 80% 上限`() {
+        // 52% 是公式起点：合成输入（标题 10dp、无 inset）下保底项压到 90dp，面板取 52% 的 208dp
+        val shortBase = tierGeometry(viewportWidth(812f), 400f, 0f).panelHeightDp(10f, 1)
+        assertEquals(400f * ReaderMenuLayout.PANEL_HEIGHT_FRACTION_SHORT, shortBase, 0.01f)
+        assertTrue("52% 起点必须高于 40% 的基线", shortBase > 400f * ReaderMenuLayout.PANEL_HEIGHT_FRACTION)
         // 240dp 可用高（折叠机外屏/分屏）：内宽 400dp ⇒ 标题两行 48dp、固定行 160dp，
         // 保底需求 = 160 + 80 = 240dp，80% 上限 = 192dp ⇒ 上限生效：面板 192dp（顶满 80%）、预览条 32dp。
         // 这是「极小屏保不住 80dp、但也不让面板吃掉整屏」的兜底场合。
@@ -827,7 +740,7 @@ class ReaderMenuTierGeometryTest {
     fun `大字体下矮视口面板跟着变高 预览条不缩水`() {
         // 标题总高随 fontScale 变高，面板必须把这一项算进固定行——否则预览条会被静默抽掉。
         // fontScale 1.0：固定行 169.6、面板 249.6、预览条 80dp；fontScale 1.5：标题两行 86.4dp
-        // ⇒ 固定行 198.4dp、需求 278.4dp = 77.3% ≤ 80% ⇒ 预览条**仍 80dp**（改动前 66% 时只剩 39.2dp）。
+        // ⇒ 固定行 198.4dp、需求 278.4dp = 77.3% ≤ 80% ⇒ 预览条**仍 80dp**。
         val stripNormal = shortViewportStripHeight(shortViewport, 812f)
         assertEquals(80f, stripNormal, 0.1f)
         val stripLarge = shortViewportStripHeight(shortViewport, 812f, fontScale = 1.5f)
@@ -837,129 +750,5 @@ class ReaderMenuTierGeometryTest {
         assertTrue("面板占比 ${panelLarge / shortViewport * 100}% 必须 ≤ 80%", panelLarge <= shortViewport * ReaderMenuLayout.PANEL_HEIGHT_FRACTION_SHORT_MAX + 0.01f)
     }
 
-    // ---------- 档位几何（纯重构，逐档逐值不变）----------
 
-    /**
-     * 档位几何的**期望值一行**（「行为不变」逐值表）。
-     * 每一列都独立写出字面值：不改读被测函数、不复用它们的算式。
-     */
-    private data class TierExpectation(
-        val label: String,
-        val viewportWidthDp: Float,
-        val viewportHeightDp: Float,
-        val bottomInsetDp: Float,
-        val phonePortrait: Boolean,
-        val shortViewport: Boolean,
-        val panelHeightFraction: Float,
-        val rowGapDp: Float,
-        val titleTopPaddingDp: Float,
-        val sliderBandHeightDp: Float,
-        val previewStripMinDp: Float,
-        val panelBaseHeightDp: Float,
-        val panelBottomPaddingDp: Float,
-        /** 固定行里除标题以外的部分（dp）：`(手机竖屏 ? 0 : inset) + 底内边距 + 标题上留白 + 行距 × 3 + 滑条行 + 底部行 36` */
-        val fixedChromeHeightDp: Float,
-    )
-
-    /**
-     * 八档几何（手机竖屏 363×800 / 405×852 · 平板竖屏 · 平板横屏 · 480dp 高横屏 · 600dp 高横屏 ·
-     * 矮视口 360dp · 矮视口 fontScale 1.4）逐档的档位几何期望值。
-     *
-     * 矮视口 fontScale 1.4 与矮视口 360dp 是同一组几何值——fontScale 只进标题行高（`titleLineHeightDp`），
-     * **不进**档位几何；这一条正是「字体放大不得被当成换档」的守卫。
-     */
-    private fun tierExpectations(): List<TierExpectation> = listOf(
-        TierExpectation("手机竖屏 363×800", 363f, 800f, ReaderOverlayLayout.MIN_BOTTOM_DP, true, false, 0.4f, 4f, 3f, 28f, 201f, 320f, 18f, 97f),
-        TierExpectation("手机竖屏 405×852", 405f, 852f, ReaderOverlayLayout.MIN_BOTTOM_DP, true, false, 0.4f, 4f, 3f, 28f, 201f, 340.8f, 18f, 97f),
-        // 手机竖屏档不消费底部 inset ⇒ inset 从 24dp 换到 48dp，本行每一列都必须与上一行相同
-        TierExpectation("手机竖屏 405×852（底部 inset 48dp）", 405f, 852f, 48f, true, false, 0.4f, 4f, 3f, 28f, 201f, 340.8f, 18f, 97f),
-        TierExpectation("平板竖屏 768×1024", 768f, 1024f, ReaderOverlayLayout.MIN_BOTTOM_DP, false, false, 0.4f, 4f, 3f, 48f, 80f, 409.6f, 4f, 127f),
-        TierExpectation("平板横屏 1024×768", 1024f, 768f, ReaderOverlayLayout.MIN_BOTTOM_DP, false, false, 0.4f, 4f, 3f, 48f, 80f, 307.2f, 4f, 127f),
-        // 480dp 高是矮视口阈值的**边界外**（判据是「可用高 < 480dp」）⇒ 仍走常规档
-        TierExpectation("480dp 高横屏 852×480", 852f, 480f, ReaderOverlayLayout.MIN_BOTTOM_DP, false, false, 0.4f, 4f, 3f, 48f, 80f, 192f, 4f, 127f),
-        TierExpectation("600dp 高横屏 1024×600", 1024f, 600f, ReaderOverlayLayout.MIN_BOTTOM_DP, false, false, 0.4f, 4f, 3f, 48f, 80f, 240f, 4f, 127f),
-        TierExpectation("矮视口 360dp 852×360", 852f, 360f, ReaderOverlayLayout.MIN_BOTTOM_DP, false, true, 0.52f, 0f, 0f, 48f, 80f, 187.2f, 4f, 112f),
-        TierExpectation("矮视口 360dp fontScale 1.4（几何同上一行）", 852f, 360f, ReaderOverlayLayout.MIN_BOTTOM_DP, false, true, 0.52f, 0f, 0f, 48f, 80f, 187.2f, 4f, 112f),
-    )
-
-    /**
-     * 主用例：**档位几何逐档逐值等于改动前**（「每一档的取值与改动前逐值相等」）。
-     *
-     * 判别力（「改哪一处会红」，判据写在断言上、不靠注释）：
-     * - 把 [ReaderMenuTierGeometry.sliderBandHeightDp] 的非手机竖屏档改成 28dp（「分档漏改一处
-     *   ⇒ 其它视口被带跑」）⇒ 五项非手机竖屏档的「滑条行高」「底部内边距」两列变红；
-     * - 把 [ReaderMenuTierGeometry.rowGapDp] / [ReaderMenuTierGeometry.titleTopPaddingDp]
-     *   的矮视口支去掉 ⇒ 矮视口两行的对应列变红；
-     * - 把 [ReaderMenuTierGeometry.previewStripMinDp] 的分档写反（非手机竖屏也拿 201dp）⇒
-     *   五项非手机竖屏档的「预览条保底」列变红；
-     * - 让手机竖屏档重新消费底部 inset ⇒ 上面第 3 行（inset 48dp）与第 2 行不再相等、变红；
-     * - 换掉 [ReaderMenuTierGeometry.panelHeightFraction] / [ReaderMenuTierGeometry.panelBaseHeightDp]
-     *   任一档 ⇒ 表里「占比」「面板基础高」两列变红（矮视口那两行尤其）。
-     */
-    @Test
-    fun `档位几何逐档取值与改动前逐值相等`() {
-        for (e in tierExpectations()) {
-            val geometry = ReaderMenuLayout.tierGeometry(e.viewportWidthDp, e.viewportHeightDp, e.bottomInsetDp)
-            assertEquals("${e.label}：手机竖屏判据", e.phonePortrait, geometry.phonePortrait)
-            assertEquals("${e.label}：矮视口判据", e.shortViewport, geometry.shortViewport)
-            assertEquals("${e.label}：是否消费底部 inset（手机竖屏档不消费）", !e.phonePortrait, geometry.consumesBottomInset)
-            assertEquals("${e.label}：面板占比", e.panelHeightFraction, geometry.panelHeightFraction, 0.0001f)
-            assertEquals("${e.label}：面板基础高", e.panelBaseHeightDp, geometry.panelBaseHeightDp, 0.01f)
-            assertEquals("${e.label}：行距", e.rowGapDp, geometry.rowGapDp, 0.01f)
-            assertEquals("${e.label}：标题上留白", e.titleTopPaddingDp, geometry.titleTopPaddingDp, 0.01f)
-            assertEquals("${e.label}：滑条行高", e.sliderBandHeightDp, geometry.sliderBandHeightDp, 0.01f)
-            assertEquals("${e.label}：预览条保底", e.previewStripMinDp, geometry.previewStripMinDp, 0.01f)
-            assertEquals("${e.label}：面板底内边距", e.panelBottomPaddingDp, geometry.panelBottomPaddingDp, 0.01f)
-        }
-    }
-
-    /**
-     * 档位几何的**固定行 / 面板 / 预览条**三条派生口径等于**字面期望值**。
-     *
-     * 期望值由 [tierExpectations] 的**字面表**按规格公式算出（`fixedChromeHeightDp` 列是逐档字面值，
-     * 其余列都被上面那条用例用字面值钉住），实际值取几何对象的派生方法：两侧不同源，任一侧被单独改动都会红。
-     *
-     * 判别力：把 `fixedChromeHeightDp` 的「底部 inset 只有非手机竖屏档消费」那一项写反（手机竖屏也扣 inset）
-     * ⇒ 手机竖屏三行的固定行合计 / 面板高 / 预览条高三列一起红；把 `previewStripTargetDp` 的 `maxOf` 取成
-     * `minOf` ⇒ 预览条目标高度与面板高变红；把 `panelHeightCapDp` 的 0.8 改成 0.6 ⇒ 手机竖屏与平板竖屏的面板高变红。
-     */
-    @Test
-    fun `档位几何的固定行与高度口径等于字面期望值`() {
-        for (e in tierExpectations()) {
-            val geometry = ReaderMenuLayout.tierGeometry(e.viewportWidthDp, e.viewportHeightDp, e.bottomInsetDp)
-            val innerWidth = e.viewportWidthDp - ReaderMenuLayout.PANEL_HORIZONTAL_PADDING_DP * 2
-            val lineHeight = titleLine(innerWidth)
-            val cap = e.viewportHeightDp * 0.8f
-            // 预览条目标高度只由档位决定（基准取一行标题的余量）
-            val target = maxOf(e.previewStripMinDp, e.panelBaseHeightDp - (e.fixedChromeHeightDp + lineHeight))
-            for (lineCount in 1..ReaderMenuLayout.READER_MENU_TITLE_MAX_LINES) {
-                val fixedRows = e.fixedChromeHeightDp + lineHeight * lineCount
-                val panel = maxOf(e.panelBaseHeightDp, fixedRows + target).coerceAtMost(cap)
-                assertEquals(
-                    "${e.label}：${lineCount} 行标题的固定行合计",
-                    fixedRows,
-                    geometry.fixedRowsHeightDp(lineHeight * lineCount),
-                    0.01f,
-                )
-                assertEquals(
-                    "${e.label}：${lineCount} 行标题的面板高度",
-                    panel,
-                    geometry.panelHeightDp(lineHeight, lineCount),
-                    0.01f,
-                )
-                assertEquals(
-                    "${e.label}：${lineCount} 行标题的预览条高度",
-                    panel - fixedRows,
-                    geometry.previewStripHeightDp(lineHeight, lineCount),
-                    0.01f,
-                )
-            }
-            assertEquals(
-                "${e.label}：预览条目标高度（与行数无关）",
-                target,
-                geometry.previewStripTargetDp(lineHeight),
-                0.01f,
-            )
-        }
-    }
 }

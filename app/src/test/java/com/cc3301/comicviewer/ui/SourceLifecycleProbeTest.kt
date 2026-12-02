@@ -131,7 +131,7 @@ class SourceLifecycleProbeTest {
     @Test
     fun `阅读器来源落槽时 conn 是新连接 id`() {
         // 先把会话来源槽指向**另一个**连接：这正是四个真实调用点原先的顺序（先给来源、再给 connId），
-        // 旧实现在打点那一刻读到的就是这个值——阅读器来源会被归错连接。
+        // 打点那一刻读到的就是这个值——阅读器来源会被归错连接。
         session.adopt(runBlocking { session.browsingSourceFor(conn(99)) }, connId = 99)
         val source = runBlocking { session.browsingSourceFor(conn(7)) }
 

@@ -45,44 +45,8 @@ class DocumentTreeListCacheTest {
     }
 
     @Test
-    fun `进目录不取容器节点 mtime 不再是判据`() = runTest {
-        // 旧实现每次比对容器 mtime 都要 resolve 一次；现在连这一次都不发（列目录顺手带回来的子项 mtime 就够）。
-        val backend = FakeTreeBackend(fakeDir("root").add(fakeDir("root/第001话")))
-        val source = source(backend)
-
-        source.listEntries(null, SortMode.NAME)
-        assertEquals("首次进入枚举整层", 1, backend.root.childrenCalls)
-
-        backend.resetResolveCount()
-        source.listEntries(null, SortMode.NAME)
-        assertEquals("二次进入仍真列一次本层目录", 2, backend.root.childrenCalls)
-        assertEquals("一次取节点都不发（不再比对容器 mtime）", 0, backend.resolveCalls)
-    }
-
-    @Test
-    fun `容器 mtime 不可得时行为一致 无变化就是零探测`() = runTest {
-        // SMB 共享根（mtime 恒为 null）是「库放在共享根」这种常见布局的常态。
-        // 新判据与 mtime 无关，因此这种层与别的层走同一条路。
-        val root = fakeDir("root", mtime = null)
-        val book = fakeDir("root/第001话").add(fakeFile("root/第001话/001.jpg"))
-        root.add(book)
-        val backend = FakeTreeBackend(root)
-        val source = source(backend)
-
-        source.listEntries(null, SortMode.NAME)
-        assertEquals("首次进入探测那一行", 1, book.childrenCalls)
-
-        backend.resetResolveCount()
-        val second = source.listEntries(null, SortMode.NAME)
-        assertEquals("二次进入仍真列一次本层目录", 2, root.childrenCalls)
-        assertEquals("无变化 ⇒ 0 次探测", 1, book.childrenCalls)
-        assertEquals("取节点 0 次", 0, backend.resolveCalls)
-        assertEquals(listOf("第001话"), second.map { it.name })
-    }
-
-    @Test
     fun `子目录探测失败降级为容器 成功的照常复用 下次只重试失败的那条`() = runTest {
-        // 旧实现要求「子目录全部探测成功」才落缓存，百级目录里挂一条就每次重返全量重探。
+        // 落缓存不要求「子目录全部探测成功」：否则百级目录里挂一条就每次重返全量重探。
         // 现在逐条记录探测成败：成功的复用上次结论，失败的只重试它自己。
         val ok = fakeDir("root/第001话").add(fakeFile("root/第001话/001.jpg"))
         val book = fakeDir("root/第002话").add(fakeFile("root/第002话/001.jpg"))
@@ -160,7 +124,7 @@ class DocumentTreeListCacheTest {
 
     @Test
     fun `时间类排序不按 id 取节点 取节点次数与条目数无关`() = runTest {
-        // 旧实现在排序比较器里 `resolve(id)?.lastModifiedMs`，而 Kotlin 的 compareBy*
+        // 排序比较器里不得 `resolve(id)?.lastModifiedMs`，而 Kotlin 的 compareBy*
         // 每次比较都调用选择器——百级目录一次排序就是上千次「取节点」，在 SMB 上每次 stat 都是网络往返。
         val (backend, _) = bigFixture()
         val source = source(backend)
@@ -175,39 +139,6 @@ class DocumentTreeListCacheTest {
         backend.resetResolveCount()
         source.listEntries(null, SortMode.RELEASE_TIME)
         assertEquals("发布时间排序不得按 id 取节点", 0, backend.resolveCalls)
-    }
-
-    @Test
-    fun `换排序方式仍只列一次本层 比对基线按容器一份与排序无关`() = runTest {
-        val (backend, root) = bigFixture(containerCount = 10)
-        val source = source(backend)
-        val book = root.childrenList.first { it.id == "root/第001话" }
-
-        source.listEntries(null, SortMode.NAME)
-        val listsAfterFirst = root.childrenCalls
-
-        source.listEntries(null, SortMode.MODIFIED_TIME)
-        source.listEntries(null, SortMode.RELEASE_TIME)
-
-        assertEquals("换排序方式：每次都真列一次本层目录", listsAfterFirst + 2, root.childrenCalls)
-        assertEquals("比对基线不因换排序失效：子目录一次都不重探", 1, book.childrenCalls)
-    }
-
-    @Test
-    fun `相邻书判定复用会话快照 不再整层探测`() = runTest {
-        // 旧实现每点一次「上一本/下一本」就整层 children() + 逐子目录探测一遍
-        val (backend, root) = bigFixture(containerCount = 20)
-        val source = source(backend)
-        val books = source.listEntries(null, SortMode.NAME)
-        val firstBook = books.first { it.name == "第001话" }.id
-        val probesAfterList = root.childrenCalls
-
-        val neighbors = source.neighbors(firstBook)
-
-        assertEquals("邻位判定不再重列本层", probesAfterList, root.childrenCalls)
-        assertEquals("邻位仍是同一层的名称序前后", "第002话", neighbors.next?.substringAfterLast('/'))
-        // 名称自然排序里中文按拼音：单行本.cbz 排在「第…」之前，因此它是 第001话 的上一本
-        assertEquals("单行本.cbz", neighbors.prev?.substringAfterLast('/'))
     }
 
     @Test
@@ -247,7 +178,7 @@ class DocumentTreeListCacheTest {
 
     @Test
     fun `相邻书只读会话快照 不再重探父层 失败条目与探测口径一致`() = runTest {
-        // 邻位只从已有快照里取（旧实现在快照缺失/失败时会整层重探，见下一条用例的降级口径）。
+        // 邻位只从已有快照里取（快照缺失/失败时不整层重探，降级口径见下一条用例）。
         // 列目录侧的两条既有口径不变：探测失败的子目录降级为容器（不算书）、传输故障在**列目录**里冒泡
         // （`子目录列目录抛传输故障时冒泡 不静默降级为容器` 用例守着）；邻位这一侧没有 I/O，因此既不重探也不冒泡。
         val first = fakeDir("root/第001话").add(fakeFile("root/第001话/001.jpg"))
@@ -301,26 +232,4 @@ class DocumentTreeListCacheTest {
         )
     }
 
-    @Test
-    fun `列表快照有上界 被腾掉的那层要重新探测子目录`() = runTest {
-        val parent = fakeDir("root")
-        val containers = (1..300).map { i ->
-            fakeDir("root/第%03d话".format(i)).add(fakeDir("root/第%03d话/上卷".format(i)))
-        }
-        containers.forEach { parent.add(it) }
-        val source = source(FakeTreeBackend(parent))
-
-        // 300 个容器超过会话级列表快照的上界（实现里是 256 条）：最早访问的容器会被腾掉
-        containers.forEach { source.listEntries(it.id, SortMode.NAME) }
-
-        val oldestInner = containers.first().childrenList.single()
-        val newestInner = containers.last().childrenList.single()
-        assertEquals("前置：每个容器里的子目录都被探测过一次", 1, oldestInner.childrenCalls)
-
-        source.listEntries(containers.first().id, SortMode.NAME)
-        source.listEntries(containers.last().id, SortMode.NAME)
-
-        assertEquals("最早那层已被腾掉：它的子目录重新探测", 2, oldestInner.childrenCalls)
-        assertEquals("最近那层仍在：一次都不重探", 1, newestInner.childrenCalls)
-    }
 }

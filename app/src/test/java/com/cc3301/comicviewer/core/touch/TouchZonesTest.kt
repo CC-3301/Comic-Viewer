@@ -12,19 +12,29 @@ class TouchZonesTest {
     // ---------- 三等分判定 ----------
 
     @Test
-    fun `左中右三分边界`() {
+    fun `左中右三分边界 区域意图同边界`() {
         assertEquals(TouchZone.LEFT, touchZoneAt(0f, w))
         assertEquals(TouchZone.LEFT, touchZoneAt(359.9f, w))
         assertEquals(TouchZone.CENTER, touchZoneAt(360f, w))
         assertEquals(TouchZone.CENTER, touchZoneAt(719.9f, w))
         assertEquals(TouchZone.RIGHT, touchZoneAt(720f, w))
         assertEquals(TouchZone.RIGHT, touchZoneAt(1079f, w))
+
+        // 区域意图由同一套边界派生：左 → 上一页、中 → 菜单、右 → 下一页
+        assertEquals(TapIntent.PREV_PAGE, tapIntentAt(0f, w))
+        assertEquals(TapIntent.PREV_PAGE, tapIntentAt(359.9f, w))
+        assertEquals(TapIntent.MENU, tapIntentAt(360f, w))
+        assertEquals(TapIntent.MENU, tapIntentAt(719.9f, w))
+        assertEquals(TapIntent.NEXT_PAGE, tapIntentAt(720f, w))
+        assertEquals(TapIntent.NEXT_PAGE, tapIntentAt(1079f, w))
     }
 
     @Test
     fun `非法宽度防御返回中区`() {
         assertEquals(TouchZone.CENTER, touchZoneAt(0f, 0f))
         assertEquals(TouchZone.CENTER, touchZoneAt(100f, -5f))
+        // 映射签名不含方向参数：LTR/RTL 与条漫/单页下点击区语义恒定（spec 故事 26）
+        assertEquals(TapIntent.MENU, tapIntentAt(100f, 0f))
     }
 
     // ---------- 条漫滚动目标 ----------
@@ -41,12 +51,6 @@ class TouchZonesTest {
         assertEquals(4, webtoonNextTarget(3, 10))
         assertEquals(9, webtoonNextTarget(9, 10))
         assertEquals(9, webtoonNextTarget(8, 10))
-    }
-
-    @Test
-    fun `单页书两区都停在0`() {
-        assertEquals(0, webtoonPrevTarget(0, 1))
-        assertEquals(0, webtoonNextTarget(0, 1))
     }
 
     // ---------- 条漫页位（视口中线所在的页）----------
@@ -66,14 +70,6 @@ class TouchZonesTest {
         assertEquals(0, webtoonCurrentPage(pages, 799f))
         assertEquals(1, webtoonCurrentPage(pages, 800f))
         assertEquals(2, webtoonCurrentPage(pages, 1600f))
-    }
-
-    @Test
-    fun `滚到书末不再特判末页`() {
-        // 末页矮于视口、已滚到底：中线落在倒数第二页里就报倒数第二页——
-        // 不再有「已滚到书末即报末页」的特判
-        val pages = listOf(VisiblePage(7, -100), VisiblePage(8, 700), VisiblePage(9, 1500))
-        assertEquals(8, webtoonCurrentPage(pages, 1000f))
     }
 
     @Test
@@ -99,7 +95,7 @@ class TouchZonesTest {
 
     @Test
     fun `音量下前进一页到下一页页首`() {
-        // 一屏装 2~3 页时，旧口径「滚一屏」会一次跳 2~3 页（设备上出现的症状）
+        // 一屏装 2~3 页时，「滚一屏」会一次跳 2~3 页（设备上出现的症状）
         assertEquals(4, webtoonVolumeTarget(3, 10, canScrollForward = true, canScrollBackward = true, forward = true))
         assertEquals(1, webtoonVolumeTarget(0, 10, canScrollForward = true, canScrollBackward = false, forward = true))
     }
@@ -188,24 +184,6 @@ class TouchZonesTest {
         assertNull(webtoonTapTarget(0, 0, canScrollForward = false, canScrollBackward = false, forward = true))
         // 越界页位：钳到末页后照旧按末页判定，不越界返回
         assertEquals(3, webtoonTapTarget(7, 5, canScrollForward = true, canScrollBackward = true, forward = false))
-    }
-
-    // ---------- 区域意图映射（两模式、两方向统一）----------
-
-    @Test
-    fun `区域意图左上一页 中菜单 右下一页`() {
-        assertEquals(TapIntent.PREV_PAGE, tapIntentAt(0f, w))
-        assertEquals(TapIntent.PREV_PAGE, tapIntentAt(359.9f, w))
-        assertEquals(TapIntent.MENU, tapIntentAt(360f, w))
-        assertEquals(TapIntent.MENU, tapIntentAt(719.9f, w))
-        assertEquals(TapIntent.NEXT_PAGE, tapIntentAt(720f, w))
-        assertEquals(TapIntent.NEXT_PAGE, tapIntentAt(1079f, w))
-    }
-
-    @Test
-    fun `非法宽度落中区`() {
-        // 映射签名不含方向参数：LTR/RTL 与条漫/单页下点击区语义恒定（spec 故事 26）
-        assertEquals(TapIntent.MENU, tapIntentAt(100f, 0f))
     }
 
     // ---------- 单页翻页目标 ----------

@@ -21,7 +21,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -163,7 +162,7 @@ class PullRefreshIndicatorProgressTest {
 
     /**
      * 弧线色与**满圈**的像素数：拿同尺寸、同线宽、进度 1f 的**参照渲染**自己量出来——
-     * 不从主题常量猜色（配色不在本次改动范围，改了颜色本用例不该红）。
+     * 不从主题常量猜色（配色不属于本条判据，改了颜色本用例不该红）。
      * 满圈时弧线覆盖整个环 ⇒ 非透明像素的众数色就是弧线色。
      */
     private fun fullRingReference(): Pair<Int, Int> {
@@ -203,10 +202,21 @@ class PullRefreshIndicatorProgressTest {
      * 检查点按**手指位移**给（mdpi 下 1dp = 1px，阈值 160dp = 160px；指示器位移 = 手指位移 × 阻尼 0.5）：
      * 40px（远未到）→ 140px（约半程）→ 340px（越过阈值 ⇒ 满圈）。三个位移互不相同，读数必须严格递增。
      */
+
     @Test
     fun `拖动中弧线随位移单调增长 到阈值满圈`() {
         val (arcColor, fullRingPixels) = fullRingReference()
         assertTrue("参照满圈必须有像素，否则本用例的口径不成立", fullRingPixels > 0)
+        // 满圈参照的量级校验（原先单列的「满圈参照的像素数量级合理」）：半径 11dp（24dp 直径 − 2dp 线宽）、线宽 2dp
+        val ringLengthPx = 2.0 * Math.PI * 11.0 * 2.0
+        assertTrue(
+            "满圈弧线像素（实测 $fullRingPixels）应与「周长 × 线宽」同量级（约 $ringLengthPx）",
+            fullRingPixels > ringLengthPx * 0.4 && fullRingPixels < ringLengthPx * 1.6,
+        )
+        assertTrue(
+            "参照像素口径必须远小于整屏（${viewportWidthPx * scanHeightPx} 像素），否则数的不是弧线",
+            fullRingPixels < viewportWidthPx * scanHeightPx / 10,
+        )
 
         val view = composeArea()
         send(view, MotionEvent.ACTION_DOWN, 0f, 0L)
@@ -305,19 +315,4 @@ class PullRefreshIndicatorProgressTest {
     }
 
     /** 弧线像素数不该被「满圈参照」之外的常量影响：把参照口径本身钉一条（防众数算错的静默偏差） */
-    @Test
-    fun `满圈参照的像素数量级合理`() {
-        val (_, fullRingPixels) = fullRingReference()
-        val ringLengthPx = 2.0 * Math.PI * 11.0 * 2.0 // 半径 11dp（24dp 直径 − 2dp 线宽）、线宽 2dp
-        assertTrue(
-            "满圈弧线像素（实测 $fullRingPixels）应与「周长 × 线宽」同量级（约 $ringLengthPx）",
-            fullRingPixels > ringLengthPx * 0.4 && fullRingPixels < ringLengthPx * 1.6,
-        )
-        assertTrue(
-            "两个用例里用到的弧线像素口径都远小于整屏（${viewportWidthPx * scanHeightPx} 像素），" +
-                "否则数的不是弧线",
-            fullRingPixels < viewportWidthPx * scanHeightPx / 10,
-        )
-        assertTrue("满圈像素必须为正", max(fullRingPixels, 1) > 0)
-    }
 }

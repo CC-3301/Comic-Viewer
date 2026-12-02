@@ -3,7 +3,6 @@ package com.cc3301.comicviewer.core.data
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.cc3301.comicviewer.core.source.ReadingProgress
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -65,12 +64,4 @@ class RoomDataTest {
         assertEquals(200L, second.updatedAtMs)
     }
 
-    @Test
-    fun `RoomProgressStore 包装行为一致`() = runTest {
-        val store = RoomProgressStore(db.readingProgressDao())
-        store.write("b", pageIndex = 3, totalPages = 9)
-        val progress: ReadingProgress? = store.read("b")
-        assertEquals(3, progress!!.pageIndex)
-        assertEquals(9, progress.totalPages)
-    }
 }

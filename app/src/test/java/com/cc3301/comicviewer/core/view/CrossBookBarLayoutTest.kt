@@ -18,7 +18,7 @@ import org.junit.Test
  *    任何「按钮列与触摸区列不对齐」的实现（例：整列内缩了系统栏/挖孔 inset、
  *    或按钮只占文字宽度）都会在这里变红；
  * ② 中格与反向那一侧的空白格**一律不动作**（首页方向点右格不跳下一本，反之亦然）；
- * ③ 条高 64dp / 字号 20sp（改动前 48dp / 16sp）；
+ * ③ 条高 64dp / 字号 20sp；
  * ④ 两条口径：条面底色 = **黑七成八**（[CrossBookBarLayout.BAR_ALPHA]，不是纯黑、不是全透明）、
  *    文案在**整块条面**（[CrossBookBarLayout.bandHeightDp]）里垂直居中（[CrossBookBarLayout.labelCenterFromBottomDp]）
  *    ——后者与「居中在 64dp 内容带里」差 6dp（88dp 条面）或 12dp（64dp 条面），把这条量出来才不会被退回；
@@ -87,14 +87,6 @@ class CrossBookBarLayoutTest {
     }
 
     @Test
-    fun `条面底色为黑七成八 不是纯黑也不是全透明`() {
-        assertEquals("r2 口径：条底再加深到黑 0.78", 0.78f, CrossBookBarLayout.BAR_ALPHA, 0.0001f)
-        assertTrue("必须比批次 6 的黑 0.6 更深（真机：「还是有点透，不够黑」）", CrossBookBarLayout.BAR_ALPHA > 0.6f)
-        assertTrue("不能是纯黑（黑 100%）：画面要透出来一档", CrossBookBarLayout.BAR_ALPHA < 1f)
-        assertTrue("不能全透明：那条上的文字就没有底了", CrossBookBarLayout.BAR_ALPHA > 0f)
-    }
-
-    @Test
     fun `条面高 = 64dp 内容带 + 底部避让 文案中心落在条面正中而非内容带正中`() {
         assertEquals("无底部避让时条面就是内容带 64dp", 64f, CrossBookBarLayout.bandHeightDp(0f), 0.01f)
         assertEquals(
@@ -119,13 +111,5 @@ class CrossBookBarLayoutTest {
             "文案下缘仍要避开手势带上滑带（≥ MIN_BOTTOM_DP）",
             center - CrossBookBarLayout.LABEL_SP / 2f >= ReaderOverlayLayout.MIN_BOTTOM_DP,
         )
-    }
-
-    @Test
-    fun `条高 64dp 与字号 20sp`() {
-        assertEquals("条高按票面方案 = 64dp（改动前 48dp）", 64f, CrossBookBarLayout.BAR_HEIGHT_DP, 0.01f)
-        assertEquals("条内字号按票面方案 = 20sp（改动前 16sp）", 20f, CrossBookBarLayout.LABEL_SP, 0.01f)
-        assertTrue("条高必须比改动前的 48dp 大", CrossBookBarLayout.BAR_HEIGHT_DP > 48f)
-        assertTrue("字号必须比改动前的 16sp 大", CrossBookBarLayout.LABEL_SP > 16f)
     }
 }

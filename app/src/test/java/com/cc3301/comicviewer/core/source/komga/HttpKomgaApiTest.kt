@@ -246,7 +246,7 @@ ${ids.joinToString(",") { """{"id":"$it","seriesId":"$seriesId","name":"Raw $it"
         val request = server.takeRequest()
         val query = request.path!!
         assertTrue(query.contains("/api/v1/books/list"))
-        // 查询串只认 page/size/sort，旧的 series_id 写法被静默忽略（会返回全库的书）
+        // 查询串只认 page/size/sort，`series_id=` 写法被静默忽略（会返回全库的书）
         assertTrue("筛选条件不能再走查询串", !query.contains("series_id"))
         assertTrue("分页参数要在查询串里", query.contains("page=0") && query.contains("size=500"))
         assertTrue("发布时间排序必须走服务器端", query.contains("metadata.releaseDate"))

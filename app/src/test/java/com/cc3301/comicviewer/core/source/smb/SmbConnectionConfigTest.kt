@@ -84,7 +84,7 @@ class SmbConnectionConfigTest {
         val migrated = SmbConnectionConfig.protectSecrets(legacy)!!
 
         assertFalse("迁移后不得含明文：" + migrated, migrated.contains("s3cret"))
-        // 只改密码的值：解出来的配置与旧版本形状逐字段一致（连接不用重填）
+        // 只改密码的值：解出来的配置逐字段一致（连接不用重填）
         assertEquals(full, SmbConnectionConfig.fromJson(migrated))
         // 幂等：拿迁移结果再跑一次不变（不会二次加密）
         assertEquals(migrated, SmbConnectionConfig.protectSecrets(migrated))
@@ -144,14 +144,14 @@ class SmbConnectionConfigTest {
         val explicit = full.copy(port = 445, portExplicit = true)
         assertTrue("configJson 里要有 portExplicit 键：" + explicit.toJson(), explicit.toJson().contains("\"portExplicit\":true"))
         assertEquals(explicit, SmbConnectionConfig.fromJson(explicit.toJson()))
-        // 存量行没有该键 → 显示为省略端口（旧形态），不因这次改动而变
+        // 存量行没有该键 → 显示为省略端口（旧形态）不变
         assertEquals("nas.local/comics/manga", SmbConnectionConfig.fromJson(full.copy(port = 445).toJson())!!.displayName)
     }
 
     @Test
-    fun `展示名带显式端口不影响节点 id 前缀与地址旧写法`() {
+    fun `展示名带显式端口不影响节点 id 前缀与地址写法`() {
         // portExplicit 只走展示名那一支；id 前缀（进度键）与两参地址写法都不得变。
-        // 存量连接的 configJson 里根本没有这个键，所以 id 也永远不会因这次改动而变。
+        // 存量连接的 configJson 里根本没有这个键，所以 id 也不会因它缺失而变。
         assertEquals("smb://nas/comics", SmbPaths.idPrefix("nas", "comics", 445))
         assertEquals("nas", SmbConnectionConfig.hostWithPort("nas", 445))
         assertEquals("nas", SmbConnectionConfig.formatAddress("nas", 445))

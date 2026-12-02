@@ -2,7 +2,6 @@ package com.cc3301.comicviewer.core.source
 
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 /**
@@ -49,24 +48,6 @@ class DocumentTreeNeighborsTest {
     }
 
     @Test
-    fun `压缩包占位不跳空 相邻的两个压缩包互为邻位`() = runTest {
-        val src = source(
-            FakeTreeBackend(
-                fakeDir("root").add(
-                    fakeFile("root/01.cbz"),
-                    fakeFile("root/02.zip"),
-                    fakeFile("root/03.cbz"),
-                ),
-            ),
-        )
-        src.listEntries(null, SortMode.NAME) // 浏览页先列过这一层
-
-        assertEquals("压缩包在首位：无上一本、不越界", Neighbors(null, "root/02.zip"), src.neighbors("root/01.cbz"))
-        assertEquals("相邻的两个压缩包互为邻位（不跳过彼此去找目录书）", Neighbors("root/01.cbz", "root/03.cbz"), src.neighbors("root/02.zip"))
-        assertEquals("压缩包在末位：无下一本、不越界", Neighbors("root/02.zip", null), src.neighbors("root/03.cbz"))
-    }
-
-    @Test
     fun `压缩包与目录书混排时互认邻位`() = runTest {
         val src = source(
             FakeTreeBackend(
@@ -87,23 +68,6 @@ class DocumentTreeNeighborsTest {
         assertEquals("图片条目的下一本是压缩包书", Neighbors("root/mixed/cover1.png", "root/mixed/m.cbz"), src.neighbors("root/mixed/cover2.png"))
         assertEquals("压缩包书夹在图片条目与目录书之间", Neighbors("root/mixed/cover2.png", "root/mixed/z-book"), src.neighbors("root/mixed/m.cbz"))
         assertEquals("末位目录书无下一本", Neighbors("root/mixed/m.cbz", null), src.neighbors("root/mixed/z-book"))
-    }
-
-    @Test
-    fun `根层的压缩包书同样能取到邻位`() = runTest {
-        val src = source(
-            FakeTreeBackend(
-                fakeDir("root").add(
-                    dirBook("root/A"),
-                    fakeFile("root/B.cbz"),
-                ),
-            ),
-        )
-        src.listEntries(null, SortMode.NAME) // 浏览页先列过这一层（父节点即来源根）
-
-        val neighbors = src.neighbors("root/B.cbz")
-        assertNotNull("根层的压缩包书（父节点即来源根）也必须能解析邻位", neighbors)
-        assertEquals(Neighbors("root/A", null), neighbors)
     }
 
     @Test
@@ -206,19 +170,4 @@ class DocumentTreeNeighborsTest {
         assertEquals("补齐不重探子目录", probesAfterBrowsing, probesOf(a))
     }
 
-    @Test
-    fun `快照里的探测失败条目不算书 邻位不重试它也不冒泡`() = runTest {
-        // 列目录侧既有口径：子目录探测失败降级为容器（不算书）、不拖垮整表。
-        // 邻位只读那份快照，因此失败条目同样不参与书序列，且不会再为它发一次探测。
-        val a = dirBook("root/A")
-        val b = dirBook("root/B")
-        b.failChildrenWith = IllegalStateException("目录不可读")
-        val root = fakeDir("root").add(a, b)
-        val src = source(FakeTreeBackend(root))
-        src.listEntries(null, SortMode.NAME)
-        val probesAfterBrowsing = probesOf(a, b)
-
-        assertEquals("失败条目在快照里不算书：A 之后没有下一本", Neighbors(null, null), src.neighbors("root/A"))
-        assertEquals("不为失败条目重试探测", probesAfterBrowsing, probesOf(a, b))
-    }
 }

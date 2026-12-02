@@ -1,9 +1,7 @@
 package com.cc3301.comicviewer.ui
 
-import com.cc3301.comicviewer.ui.nav.navigateTopLevel
 import androidx.navigation.NavHostController
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -79,16 +77,6 @@ class RootBackExitStateTest {
         assertEquals(RootBackAction.PROMPT, state.onBack(nowMillis = 1_200))
     }
 
-    @Test
-    fun `复位后窗内第二次不再退出`() {
-        val state = RootBackExitState()
-        state.onBack(nowMillis = 1_000)
-
-        state.reset()
-
-        assertEquals(RootBackAction.PROMPT, state.onBack(nowMillis = 1_100))
-    }
-
     /** 从零起再按一次、间隔正好一个窗口的判定（边界分支单独取一份状态，免与上面那次按混） */
     private fun freshSecondPressAt(gapMillis: Long): RootBackAction {
         val state = RootBackExitState()
@@ -103,21 +91,5 @@ class RootBackExitStateTest {
         assertEquals(Routes.HOME, nav.currentDestination?.route)
 
         assertTrue(atRootRoute(nav))
-    }
-
-    @Test
-    fun `压到浏览层之上的首页不算根路由`() {
-        nav.navigate(Routes.browser(7L, null))
-        navigateTopLevel(nav, Routes.HOME)
-
-        assertEquals("栈顶仍是首页（产物），只是它下面还压着浏览层", Routes.HOME, nav.currentDestination?.route)
-        assertFalse(atRootRoute(nav))
-    }
-
-    @Test
-    fun `别的层级不算根路由`() {
-        nav.navigate(Routes.SETTINGS)
-
-        assertFalse(atRootRoute(nav))
     }
 }

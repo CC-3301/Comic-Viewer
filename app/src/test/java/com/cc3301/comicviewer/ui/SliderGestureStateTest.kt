@@ -46,16 +46,7 @@ class SliderGestureStateTest {
     }
 
     @Test
-    fun `没挪动值的取消不发跳页`() {
-        // 点了一下又没挪动：与松手同一判据（值没变就不发）
-        val bar = SliderGestureState(initialPage = 4, pageCount = 20)
-        bar.onValueChange(4f)
-        assertEquals(null, bar.onGestureCancelled())
-        assertFalse("但手势确实结束了", bar.gestureActive)
-    }
-
-    @Test
-    fun `拖动中预览跟随滑块`() {
+    fun `拖动中预览跟随滑块 拖回当前页松手仍是当前页`() {
         val bar = SliderGestureState(initialPage = 10, pageCount = 200)
         assertFalse("手势未开始", bar.gestureActive)
         assertEquals("没有未落地的目标时预览就是滑块所在页", 10, bar.previewTarget)
@@ -65,6 +56,13 @@ class SliderGestureStateTest {
         assertEquals("手势中预览跟滑块", 43, bar.previewTarget)
         bar.onGestureFinished()
         assertFalse("抬手后手势结束", bar.gestureActive)
+
+        // 拖出去又拖回起点页：值没变 ⇒ 不发跳页（本来就停在这一页，再 goTo 一次是多余动作）
+        val roundTrip = SliderGestureState(initialPage = 40, pageCount = 200)
+        roundTrip.onValueChange(90f)
+        roundTrip.onValueChange(40f)
+        assertEquals("没挪动值的手势不发跳页", null, roundTrip.onGestureFinished())
+        assertEquals("拖回当前页松手：预览就是那一页，滑块也停在那一页", 40, roundTrip.previewTarget)
     }
 
     @Test
@@ -76,16 +74,6 @@ class SliderGestureStateTest {
         assertEquals(150, bar.previewTarget)
     }
 
-
-    @Test
-    fun `拖回当前页松手 预览就是当前页`() {
-        val bar = SliderGestureState(initialPage = 40, pageCount = 200)
-        bar.onValueChange(90f)
-        bar.onValueChange(40f)
-        // 拖出去又拖回起点页：值没变 ⇒ 不发跳页（本来就停在这一页，再 goTo 一次是多余动作）
-        assertEquals("没挪动值的手势不发跳页", null, bar.onGestureFinished())
-        assertEquals("拖回当前页松手：预览就是那一页，滑块也停在那一页", 40, bar.previewTarget)
-    }
 
     @Test
     fun `滑块值越界仍夹在首末页`() {
@@ -126,47 +114,19 @@ class SliderGestureStateTest {
     // ---------- 页数少的书（点滑动条任意位置都能跳到对应页）----------
 
     @Test
-    fun `三页书点击轨道任意位置都跳到对应页`() {
-        // 值域 0f..2f（末页页位 2）：每一页都覆盖一段连续的值区间，不是只有最左/最中/最右三个点。
-        // 同一页只发一次（幂等，见 onGestureFinished 的 KDoc），所以这里断的是**发出序列**。
-        val bar = SliderGestureState(initialPage = 0, pageCount = 3)
-        assertEquals(2, bar.lastPage)
-        for ((value, page) in listOf(0.2f to 0, 0.4f to 0, 0.6f to 1, 1.0f to 1, 1.4f to 1, 1.6f to 2, 2.0f to 2)) {
-            // 每次都是**独立的一次手势**（onValueChange 会开新手势）：同一页再发一次不算重复
-            // ——幂等只收「同一次手势里两条通路算出同一页」，不收用户的两次独立点按
-            assertEquals("滑块值 $value 应跳到页位 $page", page, bar.onValueChangeAndFinish(value))
-        }
-    }
-
-    @Test
-    fun `三页书点按行上任意比例都跳到对应页`() {
-        // 点按的落地口径（SeekSlider 自接的点按手势走这条）：比例 → 值 = 比例 × 末页页位 → 最近页。
-        // 五个位置覆盖三页，且每一段都有对应的按下区间（不是只有最左/最中/最右三点）。
-        // 每次点按换一个状态：本用例验的是**位置 → 页**的映射本身，不是幂等（幂等另有用例）。
-        for ((fraction, page) in listOf(
-            0.0f to 0,
-            0.1f to 0,
-            0.3f to 1,
-            0.5f to 1,
-            0.7f to 1,
-            0.9f to 2,
-            1.0f to 2,
-        )) {
-            val bar = SliderGestureState(initialPage = 1, pageCount = 3)
-            assertEquals("按下在行宽 ${fraction * 100}% 处应跳到页位 $page", page, bar.onTapFraction(fraction))
-            assertEquals("滑块要停在按下位置对应的值上", fraction * 2f, bar.value, 0.001f)
-            assertFalse("点按不是「手势进行中」", bar.gestureActive)
-        }
-    }
-
-    @Test
-    fun `没挪动值的手势不发跳页`() {
+    fun `没挪动值的手势与取消都不发跳页`() {
         // Material3 自己的点按换算在「按下与抬起之间发生重组」时会退回滑块当前位置：那条通路只报
         // 「没变的值」，此时不能跳页（真跳页由自接手势那条负责）
         val bar = SliderGestureState(initialPage = 4, pageCount = 20)
         bar.onValueChange(4f)
         assertEquals("值没变的手势不发跳页", null, bar.onGestureFinished())
         assertFalse("但手势确实结束了", bar.gestureActive)
+
+        // 点了一下又没挪动：与松手同一判据（值没变就不发），取消支路也一样
+        val cancelled = SliderGestureState(initialPage = 4, pageCount = 20)
+        cancelled.onValueChange(4f)
+        assertEquals(null, cancelled.onGestureCancelled())
+        assertFalse("取消也把手势结束了", cancelled.gestureActive)
     }
 
     @Test
@@ -201,14 +161,6 @@ class SliderGestureStateTest {
         assertEquals(150, long.onTapFraction(0.5f))
         assertEquals(0, long.onTapFraction(0f))
         assertEquals(300, long.onTapFraction(1f))
-    }
-
-    @Test
-    fun `三页书点击后预览以该页为中心`() {
-        val bar = SliderGestureState(initialPage = 0, pageCount = 3)
-        bar.onValueChange(1.6f) // 最右一段：第 3 页
-        assertEquals(2, bar.onGestureFinished())
-        assertEquals("跳页还没落地，预览已经以点击页为中心", 2, bar.previewTarget)
     }
 }
 

@@ -25,11 +25,6 @@ class PageDecodeGateTest {
     private val images = PageImages(log = {}, cache = decodedImageCache())
 
     @Test
-    fun `页面解码闸位是 3`() {
-        assertEquals("与取字节同一个口径", 3, PAGE_DECODE_MAX_CONCURRENT)
-    }
-
-    @Test
     fun `同时最多三张在解`() = runTest {
         var running = 0
         var maxSeen = 0

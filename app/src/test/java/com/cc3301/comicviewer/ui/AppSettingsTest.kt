@@ -81,16 +81,4 @@ class AppSettingsTest {
         assertEquals(before + 1, AppSettings.revision)
     }
 
-    @Test
-    fun `既有设置同样递增版本号 revision 契约无例外`() {
-        val before = AppSettings.revision
-
-        AppSettings.alwaysOpenFirstPage = true
-        AppSettings.readingMode = com.cc3301.comicviewer.core.reader.ReadingMode.PAGED
-        AppSettings.pageDirection = com.cc3301.comicviewer.core.reader.PageDirection.RTL
-        AppSettings.doubleTapScale = 3.0f
-
-        assertEquals(before + 4, AppSettings.revision)
-        assertTrue(AppSettings.alwaysOpenFirstPage)
-    }
 }

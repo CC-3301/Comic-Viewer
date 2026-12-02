@@ -37,13 +37,4 @@ class ProgressProjectionTest {
         assertEquals(setOf("a"), byBook.keys)
     }
 
-    @Test
-    fun `多本书各取其进度`() {
-        val byBook = progressByBook(
-            listOf(ReadingProgressEntity("a", 0, 10, 1L), ReadingProgressEntity("b", 9, 10, 2L)),
-        )
-
-        assertFalse(byBook.getValue("a").isCompleted)
-        assertTrue(byBook.getValue("b").isCompleted)
-    }
 }

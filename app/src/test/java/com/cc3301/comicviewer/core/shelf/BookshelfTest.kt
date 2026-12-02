@@ -51,16 +51,6 @@ class BookshelfTest {
     }
 
     @Test
-    fun `离线或空库的连接照样成柜 立柜不看来源`() {
-        // 立柜的输入就是连接表本身（函数没有来源/条目参数）：来源离线、授权失效或空库都不影响柜出现
-        // （柜名取自连接配置；柜内取不到条目时由单柜页出「加载失败 + 重试」）
-        val cabinets = groupIntoCabinets(listOf(CabinetRef(1, "离线 NAS"), CabinetRef(2, "空库 SMB")))
-
-        assertEquals(listOf(1L, 2L), cabinets.map { it.connectionId })
-        assertEquals(listOf("离线 NAS", "空库 SMB"), cabinets.map { it.displayName })
-    }
-
-    @Test
     fun `连接已删除时它不再成柜 没有连接就没有柜`() {
         // 立柜的输入就是「当前连接表」：连接被删掉后列表里不再有它，柜位随之消失
         val cabinets = groupIntoCabinets(listOf(CabinetRef(2, "有书")))

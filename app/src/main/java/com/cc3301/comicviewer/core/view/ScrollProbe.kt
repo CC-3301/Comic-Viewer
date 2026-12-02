@@ -52,10 +52,10 @@ import kotlin.math.round
  *   「取字节 + 解码」**整段**耗时（`CoverThumb` 在 IO 工作线程上量），粒度到单个格子；明细行给出每一次与它的线程名。
  *   同一行再把**位图就绪之前**的成本拆三段（`CoverLoadSegments`：`fetchMs` 取字节 / `decodeMs` 解码 /
  *   `waitMs` 从上屏需求到 IO 段真正开始的等待），摘要行给出三段的窗口内总量（`coverLoadFetchMs` /
- *   `coverLoadDecodeMs` / `coverLoadWaitMs`）；`ms=` 仍是改动前那个整段（区间没变），但它**含取字节闸的等牌时间**
+ *   `coverLoadDecodeMs` / `coverLoadWaitMs`）；`ms=` 仍是那个整段（区间不变），但它**含取字节闸的等牌时间**
  *   ⇒ 与闸前的样本（基线的 317ms 那一批）**不能逐字比**，见 [CoverLoadSegments] 的 `fetchMs` 口径。
- *   **本行只数真取解**：位图**内存命中**时不发本行、也不进上面那几个计数（改动前 uri 路命中照发一条
- *   近零毫秒的行）⇒ 前后的 `coverLoads` 不是同一口径，返回路径上没有 `browseCoverLoad` **不等于**没加载封面。
+ *   **本行只数真取解**：位图**内存命中**时不发本行、也不进上面那几个计数（带 uri 的命中会发一条
+ *   近零毫秒的行）⇒ 两种路径的 `coverLoads` 不是同一口径，返回路径上没有 `browseCoverLoad` **不等于**没加载封面。
  *   判读法与交叉核对写在明细行自己的 KDoc 里（[CoverLoadSegments]），不在这里复写。
  *   **取数失败**（字节始终没到手）的行另标一个通路值（`route=source-miss`），`fetchMs` 记这次失败取数的整段；
  *   字节到手而**解码失败**的行仍算取数成功（`route=source`，两段都是真值）——判据见 [CoverLoadMeasurement.of]。
@@ -329,7 +329,7 @@ internal class ScrollProbe(
 
     companion object {
 
-        /** 一帧预算：60Hz 的 16.67ms。超过它即掉帧（帧率不是 60Hz 时按同一判据读，改动前后一致即可比） */
+        /** 一帧预算：60Hz 的 16.67ms。超过它即掉帧（帧率不是 60Hz 时按同一判据读） */
         const val FRAME_BUDGET_NANOS: Long = 16_666_667L
 
         /** 最后一次滚动活动之后静止这么久就落一行摘要 */
@@ -346,7 +346,7 @@ internal class ScrollProbe(
 
         /**
          * 单次封面加载明细行（线程名里的空白折成下划线，保证整行是空格分隔的 key=value）：
-         * `ms=`（整段，= `fetchMs + decodeMs`，与改动前同口径）在前，三段与通路跟在后面，
+         * `ms=`（整段，= `fetchMs + decodeMs`）在前，三段与通路跟在后面，
          * 字段口径见 [CoverLoadSegments] / [CoverLoadRoute]。
          *
          * `attempt=`（1-based）是**发出本行的这一次尝试是第几次**：`route=source` 那行的 `attempt=3`
@@ -371,8 +371,7 @@ internal class ScrollProbe(
  * 位图就绪之后那一段（重组 + 画上屏）**不在这里**，由同一窗口摘要的 `drawMaxMs` 覆盖
  * （基线那两个数就是这么分工的：`browseCoverLoad` 量位图就绪之前、`drawMaxMs` 量那一帧画多久）。
  *
- * [totalMs]（= 行里的 `ms=`）**区间与改动前相同**：改动前量的是「IO 段起点 → 位图就绪」整段，
- * 本件仍是同一个区间；但它**含取字节闸的等牌时间** ⇒ 与闸前的样本不能逐字比
+ * [totalMs]（= 行里的 `ms=`）**区间是「IO 段起点 → 位图就绪」整段**；它**含取字节闸的等牌时间** ⇒ 与闸前的样本不能逐字比
  * （闸那一项的完整口径在下面的 [fetchMs] 那段）；
  * [decodeMs] 由整段减 [fetchMs] 得出（不是另量一次），因此行内恒有
  * `ms = fetchMs + decodeMs`，三段相加就是「位图就绪之前的全部成本」（[waitMs] 在整段之外、单列）。
@@ -396,15 +395,15 @@ internal class ScrollProbe(
  * **字节没到手**的行再另算一类（`route=source-miss`）：量到的就是「等字节等多久」
  * ⇒ [fetchMs] 记整段、[decodeMs] 余 0（一步解码都没发生）。
  * 反过来，**字节到手而解码失败**的行**仍是 `route=source`**：[fetchMs] / [decodeMs] 都是真值——
- * 这一行在改动前就报得出真实两段，把它算成取数失败是数值回归。
+ * 这一行有两段真实值，把它算成取数失败会让统计失真。
  * 判据只看「字节有没有到手」，**不看解码成没成立**（唯一入口是 [CoverLoadMeasurement.of]）。
  *
  * 三段都是**截断到整毫秒**的，所以「真的很快」与「没量到」都可能打出 0；区分这两种靠 `route=` 字段，
  * 不靠数字大小。
  *
  * **本行只数真取解**（判读口径的**唯一 home**，`ui` 侧注释只指向本段）：位图**内存命中**
- * （`ui/CoverThumb` 的 `cachedCoverBitmap`）时不发本行、也不进 `coverLoads` 等计数（改动前 uri 路命中照发一条近零毫秒的行，
- * 因此前后的 `coverLoads` 不是同一口径）。设备读到「返回路径上没有 `browseCoverLoad`」**不等于**封面没走这条路，
+ * （`ui/CoverThumb` 的 `cachedCoverBitmap`）时不发本行、也不进 `coverLoads` 等计数（带 uri 的命中会发一条近零毫秒的行，
+ * 因此两种路径的 `coverLoads` 不是同一口径）。设备读到「返回路径上没有 `browseCoverLoad`」**不等于**封面没走这条路，
  * 而是位图早在封面分区——判据取**同一摘要行里的两个计数**：`coversComposed` > 0 且 `coverLoads` = 0
  * ⇒ 这一屏封面全是内存命中。**不能**拿 `coverSource` 明细行当判据：它是**任意一次真解码**的行（**预取也发**，
  * `ui/CoverPrefetchLoad`），而预取不进 `coverLoads`（口径边界见本文件类 KDoc），摘要行里也没有它的计数。
@@ -423,7 +422,7 @@ internal data class CoverLoadSegments(
     val waitMs: Long,
 ) {
 
-    /** 与改动前 `browseCoverLoad ms=` 同口径的整段（取字节 + 解码；**不含** [waitMs]） */
+    /** 与 `browseCoverLoad ms=` 同口径的整段（取字节 + 解码；**不含** [waitMs]） */
     val totalMs: Long get() = fetchMs + decodeMs
 
     companion object {

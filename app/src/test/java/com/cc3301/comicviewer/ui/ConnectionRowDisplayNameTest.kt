@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 
 /**
  * 连接行的名字与来源配置的展示名：错误文案取 `config.displayName`（按规则重算），
- * 而连接列表/书柜取 `connections.displayName` 列——存量行在用户重存前，列里还是旧口径
+ * 而连接列表/书柜取 `connections.displayName` 列——存量行在用户重存前，列里仍是历史列值
  * （SMB `共享名 @ 主机`、WebDAV / Komga 带 scheme），重算已是新口径，两个消费点本来会不一致。
  * [SourceAssembly] 构造来源配置时把列名作为**运行期载体**带上（各 config 的 `rowDisplayName`），两者因此恒等。
  *
@@ -35,7 +35,7 @@ class ConnectionRowDisplayNameTest {
     val credentialCipher = TestCredentialCipherRule()
 
     @Test
-    fun `存量行的旧口径列名进得了来源配置的展示名`() {
+    fun `存量行的历史列名进得了来源配置的展示名`() {
         val smb = row(
             type = SourceType.SMB.name,
             displayName = "comics @ nas.local",

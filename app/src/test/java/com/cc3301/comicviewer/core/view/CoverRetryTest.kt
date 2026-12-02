@@ -35,17 +35,13 @@ class CoverRetryTest {
 
     @Test
     fun `退避带正负 25% 抖动`() {
+        // 随机源是注入点：越界值不该让退避变成 0 或负数（那样就成了忙等）
+        assertTrue(retry(-5.0).nextDelayMs(1)!! >= 1L)
+        assertTrue(retry(5.0).nextDelayMs(1)!! >= 1L)
         assertEquals("随机源取 0 ⇒ 下界 75%", 375L, retry(0.0).nextDelayMs(1))
         assertEquals("随机源取 1 ⇒ 上界 125%", 625L, retry(1.0).nextDelayMs(1))
         assertEquals(3_000L, retry(0.0).nextDelayMs(3))
         assertEquals(5_000L, retry(1.0).nextDelayMs(3))
-    }
-
-    @Test
-    fun `抖动不会给出非正的等待`() {
-        // 随机源是注入点：越界值不该让退避变成 0 或负数（那样就成了忙等）
-        assertTrue(retry(-5.0).nextDelayMs(1)!! >= 1L)
-        assertTrue(retry(5.0).nextDelayMs(1)!! >= 1L)
     }
 
     @Test

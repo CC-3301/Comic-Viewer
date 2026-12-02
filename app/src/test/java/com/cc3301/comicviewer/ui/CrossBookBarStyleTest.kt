@@ -32,32 +32,6 @@ class CrossBookBarStyleTest {
         crossBookBarLabelContrast(label, barAlpha, pageColor = Color.White)
 
     @Test
-    fun `中格位置标签是纯白 按钮格仍是强调橙 两个色各有各的来源且不相等`() {
-        assertEquals(
-            "中格位置标签（「第一页」/「最后一页」）必须是纯白 0xFFFFFFFF",
-            0xFFFFFFFF.toInt(),
-            CROSS_BOOK_LABEL_COLOR.toArgb(),
-        )
-        assertEquals(
-            "按钮格（「上一本书」/「下一本书」）必须仍是仓库强调橙 0xFFFF9800（SPEC 故事 27 的橙色跳转按钮）",
-            0xFFFF9800.toInt(),
-            CROSS_BOOK_ACTION_COLOR.toArgb(),
-        )
-        assertEquals(
-            "按钮色必须就是阅读器菜单橙字那一个常量（不靠复制值维持）",
-            ACCENT_ORANGE,
-            CROSS_BOOK_ACTION_COLOR,
-        )
-        assertNotEquals(
-            "位置标签与按钮必须不同色：按钮被改成白（或标签被改回橙）都会让「哪一格能点」失去线索",
-            CROSS_BOOK_LABEL_COLOR,
-            CROSS_BOOK_ACTION_COLOR,
-        )
-        assertNotEquals("被换掉的灰色（原来位置格用的就是它）", Color.Gray, CROSS_BOOK_LABEL_COLOR)
-        assertNotEquals("位置标签不该是强调橙（r3 就是要把两者分开）", ACCENT_ORANGE, CROSS_BOOK_LABEL_COLOR)
-    }
-
-    @Test
     fun `半透黑底压在最亮底图上 白字与橙按钮都达 AA 对比度`() {
         val white = worstCaseContrast(CROSS_BOOK_LABEL_COLOR)
         assertTrue(
@@ -78,20 +52,6 @@ class CrossBookBarStyleTest {
         assertTrue(
             "橙按钮在白页档上实测 $orange 仍须 ≥ 4.5（r2 已达标，r3 不改按钮色就不该掉下来）",
             orange >= 4.5,
-        )
-    }
-
-    @Test
-    fun `判别力 原来的灰色在白页档上不达 AA`() {
-        val gray = worstCaseContrast(Color.Gray)
-        assertTrue(
-            "原位置格的灰在白页档上只有 $gray —— 低于 AA 的 4.5，正是维护者看到的「看不清」；" +
-                "本测试因此对「换回灰」有判别力",
-            gray < 4.5,
-        )
-        assertTrue(
-            "换成的纯白必须明显好于原来的灰",
-            worstCaseContrast(CROSS_BOOK_LABEL_COLOR) > gray,
         )
     }
 

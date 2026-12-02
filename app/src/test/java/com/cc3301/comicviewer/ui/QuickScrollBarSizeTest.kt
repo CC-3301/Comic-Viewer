@@ -12,30 +12,30 @@ import org.junit.Test
  * 最少 **32dp**。
  *
  * **抓取带从 13dp 加宽到 32dp（统一触摸/鼠标一档）**：加宽的只有**命中区**，本体的视觉几何
- * （宽 6dp、离屏缘 7dp、与内容空隙 7dp）逐值不变。以前「本体左缘距内容右缘 == 空档 − 抓取带」是因为
+ * （宽 6dp、离屏缘 7dp、与内容空隙 7dp）逐值不变。本条不使用「本体左缘距内容右缘 == 空档 − 抓取带」这个等式，是因为
  * 抓取带恰好等于「离屏缘 + 本体宽」；现在带子比本体宽、还伸进内容区，所以那几个位置断言改用**视觉量**
  * （`空档 − 离屏缘 − 本体宽`）——同一个居中口径，只是不再拿带宽当本体左缘的代号。
  *
- * **用例为什么写成两层**：上一版只钉了「空档内两侧相等」这个**自洽关系** —— 它与本体在屏上的绝对
- * 位置无关，空档取哪个值都成立，所以设备上说「偏左」时用例照样全绿（同一条几何翻覆过
- * 数次，最终口径见 `docs/SPEC.md` 的「快速定位滑条」段与 `GLOSSARY.md` 同名条目）。现在**同时**钉：
+ * **断言为什么分两层**：只钉「空档内两侧相等」这个**自洽关系**与本体在屏上的绝对位置无关，空档取哪个值都成立，
+ * 设备上说「偏左」时照样全绿（同一条几何翻覆过数次，最终口径见 `docs/SPEC.md` 的「快速定位滑条」段与
+ * `GLOSSARY.md` 同名条目）。现在**同时**钉：
  *
- * 1. **关系**：空档 20dp（无系统右缘 inset）时「本体右缘距屏缘 == 本体左缘距内容右缘」（[本体居中于空档]）；
+ * 1. **关系**：空档 20dp（无系统右缘 inset）时「本体右缘距屏缘 == 本体左缘距内容右缘」（[本体居中于空档且不压内容]）；
  * 2. **绝对量**：`gap` 取**两个不同值**（20dp 与 68dp = 无 inset / 48dp 三键导航右侧 inset），各自
- *    「本体右缘距屏缘」与「抓取带宽」都有具体期望值断言（7dp / 32dp 与 31dp / 37dp）。
+ *    「本体右缘距屏缘」与「抓取带宽」都有具体期望值断言（7dp / 32dp 与 31dp / 37dp，见
+ *    [离屏缘由空档与本体宽推出] 与 [抓取带 32dp 有意伸进内容区 12dp]）。
  *
  * 判别力（**注入验证**：把 [quickScrollBarEdgeGap] 换成「贴屏幕侧固定」的 `10.dp − barWidth / 2`，
- * 旧写法 ⇒ 离屏缘只由本体宽决定、与空档无关，本文件 **5 条变红 / 10 条仍绿**）：
- * - 变红的是钉**空档取值**的 [空档 68dp 时本体右缘离屏缘 31dp]（得 7dp）、[两个空档下的抓取带宽]
- *   （68dp 档得 13dp）、[两个空档下本体都居中]（68dp 档 7dp ≠ 68 − 13dp），以及两条**空档窄于本体**的
- *   护栏用例——[空档比本体窄时夹到 0 不产生负偏移]（空档 6dp / 7dp 期望 0dp / 0.5dp）与
- *   [任何空档下本体都不压内容]（同一对空档下 7 + 6 = 13dp 超出空档）——注入式没有 `coerceAtLeast(0.dp)`；
+ * 若按贴屏幕侧固定写 ⇒ 离屏缘只由本体宽决定、与空档无关，本条文件 **5 条变红 / 10 条仍绿**）：
+ * - 变红的是钉**空档取值**的三条（[离屏缘由空档与本体宽推出] 的 31dp 段、[抓取带 32dp 有意伸进内容区 12dp]
+ *   的 37dp 段与 [本体居中于空档且不压内容] 的 68dp 档），以及两条**空档窄于本体**的护栏用例——
+ *   [空档比本体窄时夹到 0 不产生负偏移]（空档 6dp / 7dp 期望 0dp / 0.5dp）与
+ *   [本体居中于空档且不压内容]（同一对空档下 7 + 6 = 13dp 超出空档）——注入式没有 `coerceAtLeast(0.dp)`；
  * - 仍绿的是只取 20dp 空档的断言（`(20 − 6) / 2 == 10 − 6 / 2`，7dp 与 32dp 都照旧）、
- *   [离屏缘由空档与本体宽推出 不是写死的 7dp]（4dp 本体下两式都给 8dp），以及两条**自洽关系**断言
- *   [本体整体落在抓取带内] / [抓取带 32dp 伸进内容区 12dp]。
+ *   [离屏缘由空档与本体宽推出] 的 4dp 本体段，以及 [本体整体落在抓取带内] 的等式。
  * 反过来只钉关系不钉绝对量时上面那组仍然全绿。两条一起才挡得住两个方向的漂移。
  * 本体宽改回 4dp / 下限退回 24dp / 水平右留白改回 12dp / 抓取带下限退回 13dp 也会变红；
- * [quickScrollBarStripWidth] 丢了「本体宽」时 [本体整体落在抓取带内] 的等式与两条居中关系断言不再成立。
+ * [quickScrollBarStripWidth] 丢了「本体宽」时 [本体整体落在抓取带内] 的等式与居中关系断言不再成立。
  *
  * 为什么钉纯函数值而不是量布局：本仓库没有 compose-ui-test 基建（`androidTest` 只有一条冒烟用例），而滑条只在
  * 「1.2 秒淡出」的窗口内存在、单测里起不了帧 ⇒ 真量本体盒子的路径走不通（`EntryProgressBarTest` 同此限制，
@@ -43,8 +43,9 @@ import org.junit.Test
  * [quickScrollBarStripWidth]，界面侧就是拿这两个函数算 `Modifier.offset` 的横向分量与 `Modifier.width`——
  * 不是钉某份默认常量）；接线（dp → `toPx()` → `Modifier`）与设备观感由设备验收覆盖。
  *
- * **竖屏看不出变化是预期**：无系统右缘 inset 时空档 20dp，新旧实现给出**同一位置**（本体右缘离屏缘 7dp）；
- * 只有空档被撑宽（横屏、三键导航把系统栏放右侧、挖孔）时两者才不同 —— 见 [空档 68dp 时本体右缘离屏缘 31dp]。
+ * **竖屏看不出变化是预期**：无系统右缘 inset 时空档 20dp，两种口径给出**同一位置**（本体右缘离屏缘 7dp）；
+ * 只有空档被撑宽（横屏、三键导航把系统栏放右侧、挖孔）时两者才不同 —— 见
+ * [离屏缘由空档与本体宽推出] 的 31dp 段。
  */
 class QuickScrollBarSizeTest {
 
@@ -60,89 +61,93 @@ class QuickScrollBarSizeTest {
     private fun contentSideVisualGap(gap: Dp): Dp =
         gap - quickScrollBarEdgeGap(gap = gap, barWidth = barWidth) - barWidth
 
-    /** 1000 条目时比例算出的长度 ≈ 7dp，必须由下限兜到 64dp（旧下限 24dp 正是「太短」的根因） */
+    /**
+     * 两条出货常量：长度下限 **64dp**（1000 条目时比例算出的长度 ≈ 7dp，必须由下限兜到 64dp；旧下限 24dp
+     * 正是「太短」的根因）、本体宽 **6dp**（旧 4dp 太细，看不见也碰不准）。
+     */
     @Test
-    fun `长度下限是 64dp`() {
+    fun `长度下限 64dp 本体宽 6dp`() {
         assertEquals(64.dp, QUICK_SCROLL_BAR_MIN_LENGTH)
-    }
-
-    /** 本体宽 6dp（旧 4dp 太细，看不见也碰不准） */
-    @Test
-    fun `本体是 6dp`() {
         assertEquals(6.dp, QUICK_SCROLL_BAR_WIDTH)
     }
 
     /**
-     * **绝对量一（竖屏真值）**：无系统右缘 inset、空档 = 两档右留白 20dp ⇒ 本体右缘距屏缘
-     * `(20 − 6) / 2 = ` **7dp**。
-     */
-    @Test
-    fun `空档 20dp 时本体右缘离屏缘 7dp`() {
-        assertEquals(7.dp, quickScrollBarEdgeGap(gap = contentGap, barWidth = barWidth))
-    }
-
-    /**
-     * **绝对量二（空档被撑宽，唯一可见档位）**：48dp 三键导航把系统栏放右侧 ⇒ 空档
-     * 20 + 48 = 68dp ⇒ 离屏缘 `(68 − 6) / 2 = ` **31dp**（不是 7dp）。
+     * 离屏缘**由空档与本体宽推出**，不是写死的 7dp：`(空档 − 本体宽) / 2`。
+     * 两个空档档位都钉绝对量：20dp（无系统右缘 inset，竖屏真值）⇒ **7dp**；
+     * 48dp 三键导航把系统栏放右侧 ⇒ 空档 20 + 48 = 68dp ⇒ **31dp**（不是 7dp）。
+     * 再换一个本体宽（20dp 空档下 4dp 本体 ⇒ 8dp）证明取值跟着公式走。
+     * [「贴屏幕侧固定」写法] `10dp − barWidth / 2` 恒给 7dp，68dp 那段立刻失败。
      *
-     * 这条就是「贴屏幕侧固定」写法的红点：`10dp − barWidth / 2` 恒给 7dp，本断言立刻失败。
      * 设备含义：横屏/三键导航下空档被撑宽 ⇒ 本体**离屏缘更大、更靠内容侧**（7dp → 31dp），空档内两侧留白仍相等。
      * **已知限制**：本体占屏缘 = [(inset + 14) / 2, (inset + 14) / 2 + 6]（空档 = inset + 20dp 右留白）⇒ 与系统
      * inset 带 [0, inset] **相交**要 inset > 14dp（= 20 − 6）、**整个落入**要 inset ≥ 26dp；48dp 导航栏下本体占
      * 31–37dp ⊂ 0–48dp（整个落在带内），是否被系统栏盖住 / 命中被接管**尚不确定**，由设备验收判（本地判不了，不造探针）。
      */
     @Test
-    fun `空档 68dp 时本体右缘离屏缘 31dp`() {
+    fun `离屏缘由空档与本体宽推出`() {
+        assertEquals(7.dp, quickScrollBarEdgeGap(gap = contentGap, barWidth = barWidth))
         assertEquals(31.dp, quickScrollBarEdgeGap(gap = insetGap, barWidth = barWidth))
+        assertEquals(8.dp, quickScrollBarEdgeGap(gap = contentGap, barWidth = 4.dp))
     }
 
     /**
-     * **关系层**：空档 20dp 下「本体右缘距屏缘」== 「本体左缘距内容右缘」（两条边相等 = 居中）。
+     * **居中口径 + 退化档护栏**：两个空档档位下「本体右缘距屏缘」都等于「本体左缘距内容右缘」；
+     * 空档 20dp 时位置真值 = 本体占屏缘 7–13dp、与内容之间留出 20 − 13 = **7dp** 空隙
+     * （由 10dp 变来：空隙 = 空档 − 离屏缘 − 本体宽；12 − 4 − 6 = 2dp 就是「黏在封面上」的取值）。
+     * **不能用「空档 − 抓取带」代这个空隙**：带子 32dp 已伸进内容区。
+     * 夹取之后：空档容得下本体时（gap ≥ 本体宽）本体加离屏缘不得超出空档（否则压进内容区），
+     * 空档比本体还窄时离屏缘夹到 **0**（贴屏缘，见 [空档比本体窄时夹到 0 不产生负偏移]）。
      *
-     * 与两条绝对量断言配合：关系式单独成立不足以定位置（上一版翻车的原因），但少了它「居中」这个口径
-     * 就没有直接判据。两个距离都由出货函数给：左边 [quickScrollBarEdgeGap]，右边 = 空档 − 抓取带。
+     * 判别力：留白退回 12dp、或本体宽改回 4dp 都变红；关系式单独成立不足以定位置（上一版翻车的原因），
+     * 所以与 [离屏缘由空档与本体宽推出] 的绝对量配合使用。
      */
     @Test
-    fun `本体居中于空档`() {
+    fun `本体居中于空档且不压内容`() {
         assertEquals(
             "本体右缘距屏缘应等于本体左缘距内容右缘",
             quickScrollBarEdgeGap(gap = contentGap, barWidth = barWidth),
             contentSideVisualGap(contentGap),
         )
-    }
-
-    /**
-     * **抓取带绝对值**：空档 20dp ⇒ **32dp**（统一触摸/鼠标一档的命中下限）；空档 68dp ⇒ **37dp**
-     * （= 离屏缘 31 + 本体 6 > 32dp 下限，带子仍随空档变宽，否则本体最内侧那段落在带外、按下去落到列表内容）。
-     */
-    @Test
-    fun `两个空档下的抓取带宽`() {
-        assertEquals(32.dp, quickScrollBarStripWidth(gap = contentGap, barWidth = barWidth))
-        assertEquals(37.dp, quickScrollBarStripWidth(gap = insetGap, barWidth = barWidth))
-    }
-
-    /**
-     * 空档内两侧留白相等在两个档位都成立（同一条关系在 68dp 上再验一次，防「只在 20dp 凑对」）。
-     */
-    @Test
-    fun `两个空档下本体都居中`() {
-        listOf("无 inset" to contentGap, "48dp 右侧 inset" to insetGap).forEach { (name, gap) ->
-            assertEquals(
-                "$name（空档 $gap）下两边的留白应相等",
-                quickScrollBarEdgeGap(gap = gap, barWidth = barWidth),
-                contentSideVisualGap(gap),
+        assertEquals("空档 20dp 下与内容之间的空隙是 7dp", 7.dp, contentSideVisualGap(contentGap))
+        assertEquals(
+            "空档被撑宽时仍居中（同一条关系在 68dp 上再验一次，防「只在 20dp 凑对」）",
+            quickScrollBarEdgeGap(gap = insetGap, barWidth = barWidth),
+            contentSideVisualGap(insetGap),
+        )
+        listOf(barWidth, 7.dp, contentGap, insetGap).forEach { gap ->
+            val edgeGap = quickScrollBarEdgeGap(gap = gap, barWidth = barWidth)
+            assertTrue("空档 $gap：离屏缘 $edgeGap 不得为负", edgeGap >= 0.dp)
+            assertTrue(
+                "空档 $gap：离屏缘 $edgeGap + 本体 $barWidth 不得超出空档",
+                edgeGap + barWidth <= gap,
             )
         }
     }
 
     /**
-     * 离屏缘是**由空档与本体宽推出**的，不是写死的 7dp：换个本体宽，取值跟着 `(空档 − 宽) / 2` 变
-     * （20dp 空档下 4dp 本体 ⇒ 8dp）。
+     * 护栏：抓取带最少 **32dp**（命中下限，统一触摸/鼠标一档），
+     * 因此在空档 20dp 下**有意**超进内容区 **12dp**（32 − 20）——这是 2026-09-30 接受的代价；
+     * 「抓取带 ≤ 右留白（不侵入内容）」这一条到 32dp 已不可能同时成立，故用下面的等式代替。
+     * 空档 68dp 时带子是 **37dp**（= 离屏缘 31 + 本体 6 > 32dp 下限，带子仍随空档变宽），
+     * 否则本体最内侧那段落在带外、按下去落到列表内容。
+     *
+     * 同时钉住不能被改宽的代价边界：带子的**外端不超过屏缘**（否则跑到屏外）、本体仍整个落在带内。
      */
     @Test
-    fun `离屏缘由空档与本体宽推出 不是写死的 7dp`() {
-        assertEquals(8.dp, quickScrollBarEdgeGap(gap = contentGap, barWidth = 4.dp))
-        assertEquals(7.dp, quickScrollBarEdgeGap(gap = contentGap, barWidth = barWidth))
+    fun `抓取带 32dp 有意伸进内容区 12dp`() {
+        val strip = quickScrollBarStripWidth(gap = contentGap, barWidth = barWidth)
+        assertEquals(QUICK_SCROLL_BAR_STRIP_MIN_WIDTH, strip)
+        assertEquals(
+            "伸进内容区的那段 = 32dp − 空档 20dp",
+            12.dp,
+            strip - contentGap,
+        )
+        assertEquals("空档被撑宽时带子跟着变宽", 37.dp, quickScrollBarStripWidth(gap = insetGap, barWidth = barWidth))
+        // 本体（离屏缘 7 + 宽 6 = 13dp）仍完全落在 32dp 内，所以带内任何位置按下都落在滑条上
+        assertTrue(
+            "本体 $barWidth 应整个落在抓取带 $strip 内",
+            quickScrollBarEdgeGap(gap = contentGap, barWidth = barWidth) + barWidth <= strip,
+        )
     }
 
     /**
@@ -164,46 +169,6 @@ class QuickScrollBarSizeTest {
             quickScrollBarEdgeGap(gap = insetGap, barWidth = barWidth) + barWidth,
             quickScrollBarStripWidth(gap = insetGap, barWidth = barWidth),
         )
-    }
-
-    /**
-     * 护栏：抓取带最少 **32dp**（命中下限，统一触摸/鼠标一档），
-     * 因此在空档 20dp 下**有意**超进内容区 **12dp**（32 − 20）——这是 2026-09-30 接受的代价；
-     * 旧口径那条「抓取带 ≤ 右留白（不侵入内容）」到 32dp 已不可能同时成立，故改写成下面的等式。
-     *
-     * 同时钉住不能被改宽的代价边界：带子的**外端不超过屏缘**（否则跑到屏外）、本体仍整个落在带内。
-     */
-    @Test
-    fun `抓取带 32dp 有意伸进内容区 12dp 且本体仍整个落在带内`() {
-        val strip = quickScrollBarStripWidth(gap = contentGap, barWidth = barWidth)
-        assertEquals(QUICK_SCROLL_BAR_STRIP_MIN_WIDTH, strip)
-        assertEquals(
-            "伸进内容区的那段 = 32dp − 空档 20dp",
-            12.dp,
-            strip - contentGap,
-        )
-        // 本体（离屏缘 7 + 宽 6 = 13dp）仍完全落在 32dp 内，所以带内任何位置按下都落在滑条上
-        assertTrue(
-            "本体 $barWidth 应整个落在抓取带 $strip 内",
-            quickScrollBarEdgeGap(gap = contentGap, barWidth = barWidth) + barWidth <= strip,
-        )
-    }
-
-    /**
-     * 32dp 是**下限**而不是定值：空档被系统右缘 inset 撑宽时带子仍要跟着变宽（否则本体最内侧那段跑到带外）。
-     *
-     * 判别力：把 [quickScrollBarStripWidth] 写成定值 `32.dp` 时本条变红（68dp 档得 32 < 31 + 6）。
-     */
-    @Test
-    fun `抓取带跟着空档变宽 但不少于 32dp`() {
-        assertEquals(32.dp, quickScrollBarStripWidth(gap = contentGap, barWidth = barWidth))
-        assertEquals(37.dp, quickScrollBarStripWidth(gap = insetGap, barWidth = barWidth))
-        listOf(barWidth, 7.dp, contentGap, insetGap).forEach { gap ->
-            assertTrue(
-                "空档 $gap：抓取带 ${quickScrollBarStripWidth(gap = gap, barWidth = barWidth)} 不得少于 32dp",
-                quickScrollBarStripWidth(gap = gap, barWidth = barWidth) >= QUICK_SCROLL_BAR_STRIP_MIN_WIDTH,
-            )
-        }
     }
 
     /**
@@ -235,28 +200,11 @@ class QuickScrollBarSizeTest {
     }
 
     /**
-     * 位置口径的真值：空档 20dp 下本体占屏缘 7–13dp，与内容之间留出 20 − 13 = **7dp** 空隙
-     * （由 10dp 变来：空隙 = 空档 − 离屏缘 − 本体宽；旧口径 12 − 4 − 6 = 2dp 就是第一次抱怨的「黏在封面上」）。网格档下这条空隙与「离屏缘」相等（都是 7dp）⇒ 视觉正中。
-     * **不能用「空档 − 抓取带」代这个空隙**：带子 32dp 已伸进内容区。
-     *
-     * 判别力：留白退回 12dp、或本体宽改回 4dp 都变红。
-     */
-    @Test
-    fun `本体与内容之间留出 7dp 空隙`() {
-        assertEquals(7.dp, contentSideVisualGap(contentGap))
-        // 网格档「离封面 7dp、离屏缘 7dp」：两个距离相等
-        assertEquals(
-            quickScrollBarEdgeGap(gap = contentGap, barWidth = barWidth),
-            contentSideVisualGap(contentGap),
-        )
-    }
-
-    /**
      * 既有护栏：空档比本体还窄时夹到 **0**（滑条贴屏缘），不产生负偏移；空档只比本体略宽时
      * 本体仍整个落在空档内（不压封面与名称）——两条都是「居中」在退化档位下的下限行为。
      *
      * 判别力：去掉 `coerceAtLeast(0.dp)` 时 `gap = 4dp` 那档变红（`(4 − 6) / 2` = −1dp；`gap = 6dp` 那档
-     * 两边同为 0、不红）；`gap = 7dp` 那档钉**具体值 0.5dp**（= 居中式在退化档位下的取值，旧实现的
+     * 两边同为 0、不红）；`gap = 7dp` 那档钉**具体值 0.5dp**（= 居中式在退化档位下的取值，另一种夹法的
      * `gap − barWidth` 夹取给 1dp ⇒ 变红），另加一条不等式钉「本体仍留在空档内」。
      */
     @Test
@@ -268,18 +216,5 @@ class QuickScrollBarSizeTest {
             "空档 7dp：本体应仍留在空档内",
             quickScrollBarEdgeGap(gap = 7.dp, barWidth = barWidth) + barWidth <= 7.dp,
         )
-    }
-
-    /** 夹取之后的护栏：空档容得下本体时（gap ≥ 本体宽）本体加离屏缘不得超出空档（否则压进内容区） */
-    @Test
-    fun `任何空档下本体都不压内容`() {
-        listOf(barWidth, 7.dp, contentGap, insetGap).forEach { gap ->
-            val edgeGap = quickScrollBarEdgeGap(gap = gap, barWidth = barWidth)
-            assertTrue("空档 $gap：离屏缘 $edgeGap 不得为负", edgeGap >= 0.dp)
-            assertTrue(
-                "空档 $gap：离屏缘 $edgeGap + 本体 $barWidth 不得超出空档",
-                edgeGap + barWidth <= gap,
-            )
-        }
     }
 }

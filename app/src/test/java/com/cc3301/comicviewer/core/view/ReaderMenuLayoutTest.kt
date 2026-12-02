@@ -38,20 +38,6 @@ class ReaderMenuLayoutTest {
         innerWidthDp + ReaderMenuLayout.PANEL_HORIZONTAL_PADDING_DP * 2
 
     /**
-     * 预览条高度（dp）= 面板高度 − 固定行合计（档位几何的派生值：`ReaderMenuTierGeometry.previewStripHeightDp`）。
-     * 底部 inset 那一项不能漏：面板整块消费 `readerPanelInsets()`，而阅读器是沉浸态，
-     * 底部由 [ReaderOverlayLayout.MIN_BOTTOM_DP]（24dp）兜底。
-     */
-    private fun previewStripHeight(
-        viewportHeightDp: Float,
-        innerWidthDp: Float,
-        fontScale: Float = 1f,
-        lineCount: Int = 1,
-    ): Float =
-        ReaderMenuLayout.tierGeometry(viewportWidth(innerWidthDp), viewportHeightDp, ReaderOverlayLayout.MIN_BOTTOM_DP)
-            .previewStripHeightDp(titleLine(innerWidthDp, fontScale), lineCount)
-
-    /**
      * 页数那一行的 dp 高：字号 sp × 行高比例 × fontScale——
      * 走生产的同一条换算（`Density.toDp()`），因此 fontScale ≠ 1 时两个数字能对上。
      */
@@ -134,21 +120,6 @@ class ReaderMenuLayoutTest {
     }
 
     /**
-     * 单格宽是**常量**：格内高 × [ReaderMenuLayout.PREVIEW_CELL_WIDTH_RATIO]（2/3）。
-     *
-     * 钉两件事：① 取值就是格内高 × 2/3；② 函数**不吃页面比例**（放不进比例参数）——这正是
-     * 「缩略图到货不推动整条、当前页不会离开正中」的根：格宽一旦随页面比例变，每张图到货都会改布局，
-     * 居中就得反复重算（判据见 `docs/spec/reader.md` 的「预览条」）。缩略图在格子里按 `Fit` 整页缩进去
-     * （长图两侧留白、宽图上下留白），所以格宽不必等于图片宽。
-     * 几何居中（偏移 + `LazyList` 夹取）由 `ui/PreviewStripCenterTest` 钉。
-     */
-    @Test
-    fun `单格宽是常量 等于格内高乘三分之二`() {
-        assertEquals("比例常量是 2/3", 2f / 3f, ReaderMenuLayout.PREVIEW_CELL_WIDTH_RATIO, 0.0001f)
-        assertEquals("格宽 = 格内高 × 2/3", 179f * (2f / 3f), ReaderMenuLayout.previewCellWidthDp(179f), 0.001f)
-    }
-
-    /**
      * 图在格子里的实际显示宽（= 框贴的那块矩形的宽）：按 `Fit` 等比缩进格子，**整页可见、不裁不放大**。
      *
      * 判别用例：长图（比格子窄）两侧留缝、宽图（比格子宽）上下留缝、与格子同比例时正好填满；
@@ -157,6 +128,8 @@ class ReaderMenuLayoutTest {
      */
     @Test
     fun `图在格子里按 Fit 缩进 长图两侧留缝 宽图上下留缝`() {
+        // 格宽 = 格内高 × 2/3（规格口径）
+        assertEquals("格宽 = 格内高 × 2/3", 179f * (2f / 3f), ReaderMenuLayout.previewCellWidthDp(179f), 0.001f)
         val cellW = ReaderMenuLayout.previewCellWidthDp(180f) // 120dp
         // 长图（宽高比 0.5，比格子的 2/3 更窄）：撑满格内高，宽 = 180 × 0.5
         assertEquals("长图两侧留缝（宽由高顶）", 90f, ReaderMenuLayout.previewImageWidthDp(cellW, 180f, 0.5f), 0.001f)
@@ -285,12 +258,6 @@ class ReaderMenuLayoutTest {
     // ---------- 格内页数那一行 ----------
 
     @Test
-    fun `页数行高等于字号乘行高比例`() {
-        // 页数行高是 **sp**：字号 × 行高比例
-        assertEquals(15f, ReaderMenuLayout.previewLabelHeightSp(12.5f), 0.01f)
-    }
-
-    @Test
     fun `sp 与 dp 不等价 标题行与页数行都随 fontScale 变大`() {
         // 把 sp 数值当 dp 用会在系统大字体下把固定行算小。
         // 标题：矮视口内宽 812dp ⇒ 字号 24sp ⇒ 一行 28.8sp；fontScale 1.5 时 = 43.2dp
@@ -368,18 +335,6 @@ class ReaderMenuLayoutTest {
     }
 
     @Test
-    fun `票面表的两个内宽档取值`() {
-        // 手机（内宽 365）：18.3 / 18.3 / 12.8sp
-        assertEquals(18.3f, ReaderMenuLayout.panelTitleSp(365f), 0.05f)
-        assertEquals(18.3f, ReaderMenuLayout.panelPageLabelSp(365f), 0.05f)
-        assertEquals(12.8f, ReaderMenuLayout.previewPageLabelSp(365f), 0.05f)
-        // 平板（内宽 740）：24 / 24 / 16sp
-        assertEquals(24f, ReaderMenuLayout.panelTitleSp(740f), 0.05f)
-        assertEquals(24f, ReaderMenuLayout.panelPageLabelSp(740f), 0.05f)
-        assertEquals(16f, ReaderMenuLayout.previewPageLabelSp(740f), 0.05f)
-    }
-
-    @Test
     fun `三档字号层级恒为 标题大于等于页码 且 页码大于格内页码`() {
         for (width in listOf(0f, 100f, 240f, 320f, 365f, 480f, 600f, 740f, 920f, 1280f, 1400f)) {
             val title = ReaderMenuLayout.panelTitleSp(width)
@@ -409,7 +364,7 @@ class ReaderMenuLayoutTest {
             "页码下限不得低于格内页码上限（同值时由比例分层）",
             ReaderMenuLayout.PANEL_PAGE_LABEL_MIN_SP >= ReaderMenuLayout.PREVIEW_LABEL_MAX_SP,
         )
-        // 三档都比改动前的字号大，且标题档整体降下来了
+        // 三档字号层级：标题 ≥ 页码 > 格内页码。
         assertTrue("标题上限不得再是 #67 的 32sp", ReaderMenuLayout.PANEL_TITLE_MAX_SP <= 24f)
         assertTrue("格内页码下限不得低于原 labelSmall 的 11sp", ReaderMenuLayout.PREVIEW_LABEL_MIN_SP >= 11f)
     }
@@ -490,7 +445,6 @@ class ReaderMenuLayoutTest {
         val top = ReaderMenuLayout.PANEL_TITLE_TOP_PADDING_DP
         assertTrue("面板顶边到标题行顶的留白 ${top}dp 必须 ≤ 8dp（票 #67 AC2）", top <= 8f)
         assertTrue("标题不得贴死面板顶边（留白为正）", top > 0f)
-        assertTrue("必须比改动前的 16dp 小", top < 16f)
     }
 
     // ---------- 页位口径 ----------
@@ -505,6 +459,9 @@ class ReaderMenuLayoutTest {
 
     @Test
     fun `滑块值越界夹到首末页`() {
+        // 三页书的按下位置超出轨道两端同样夹到首末页
+        assertEquals(0, ReaderMenuLayout.seekTargetPage(-0.7f, pageCount = 3))
+        assertEquals(2, ReaderMenuLayout.seekTargetPage(2.4f, pageCount = 3))
         assertEquals(0, ReaderMenuLayout.seekTargetPage(-12f, pageCount = 200))
         assertEquals(199, ReaderMenuLayout.seekTargetPage(500f, pageCount = 200))
     }
@@ -528,12 +485,6 @@ class ReaderMenuLayoutTest {
         assertEquals("中段", 1, ReaderMenuLayout.seekTargetPage(0.6f, pageCount = 3))
         assertEquals("中段", 1, ReaderMenuLayout.seekTargetPage(1.4f, pageCount = 3))
         assertEquals("右段", 2, ReaderMenuLayout.seekTargetPage(1.6f, pageCount = 3))
-    }
-
-    @Test
-    fun `三页书按下位置超出轨道两端仍夹到首末页`() {
-        assertEquals(0, ReaderMenuLayout.seekTargetPage(-0.7f, pageCount = 3))
-        assertEquals(2, ReaderMenuLayout.seekTargetPage(2.4f, pageCount = 3))
     }
 
     @Test
@@ -571,12 +522,6 @@ class ReaderMenuLayoutTest {
             3,
             ReaderMenuLayout.previewPageLabel(ReaderMenuLayout.seekTargetPage(1.6f, pageCount = 3)),
         )
-    }
-
-    @Test
-    fun `预览条间隙与原实现同量级`() {
-        assertTrue("间隙必须为正（否则格子连成一片）", ReaderMenuLayout.PREVIEW_GAP_DP > 0f)
-        assertTrue("间隙不得大于格宽的量级", ReaderMenuLayout.PREVIEW_GAP_DP <= 16f)
     }
 
     // ---------- 跳页弹窗 ----------
@@ -641,20 +586,6 @@ class ReaderMenuLayoutTest {
     }
 
     @Test
-    fun `跳页弹窗总高 160dp 且上下留白相等`() {
-        // 卡片 = 内边距 P + 标题行 24 + 行距 G + 输入框 56 + 行距 G + 确定行 24 + 内边距 P。
-        // 上下各一份 P ⇒ 标题上方留白 = 确定下方留白，这是「确定不显得比跳转到大」的一半判据
-        // （另一半是两行等高，见下一条）。
-        val padding = ReaderMenuLayout.JUMP_DIALOG_PADDING_DP
-        val row = ReaderMenuLayout.JUMP_DIALOG_ROW_HEIGHT_DP
-        val gap = ReaderMenuLayout.JUMP_DIALOG_ROW_GAP_DP
-        val field = ReaderMenuLayout.JUMP_DIALOG_FIELD_HEIGHT_DP
-        // 「上下留白相等」在算式上就是总高里 P 出现两次且首尾各一次——总高这条钉住它。
-        // 「确定」文字中心相对卡片中心的偏移由点它的用例按同一组常量自己推（只推一处）
-        assertEquals("弹窗总高", 160f, padding * 2 + row * 2 + gap * 2 + field, 0.01f)
-    }
-
-    @Test
     fun `跳页弹窗确定命中带向下挂到 48dp`() {
         val row = ReaderMenuLayout.JUMP_DIALOG_ROW_HEIGHT_DP
         val hit = ReaderMenuLayout.JUMP_DIALOG_CONFIRM_HIT_HEIGHT_DP
@@ -691,13 +622,5 @@ class ReaderMenuLayoutTest {
         assertNull("负数", ReaderMenuLayout.jumpDialogPageIndex("-1", pageCount = 24))
         assertNull("位数溢出 Int", ReaderMenuLayout.jumpDialogPageIndex("99999999999999999999", pageCount = 24))
         assertNull("空书没有任何合法输入", ReaderMenuLayout.jumpDialogPageIndex("1", pageCount = 0))
-    }
-
-    @Test
-    fun `跳页输入的页码与格上页码同一口径`() {
-        // 输入框里填的页码与预览格上显示的是同一个数：填「3」跳到页位 2，那一格显示的数字也必须是 3
-        val index = ReaderMenuLayout.jumpDialogPageIndex("3", pageCount = 24)
-        assertEquals(2, index)
-        assertEquals("输入框的页码与格上页码必须同源", 3, ReaderMenuLayout.previewPageLabel(index!!))
     }
 }

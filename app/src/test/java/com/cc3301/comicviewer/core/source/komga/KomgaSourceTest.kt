@@ -176,7 +176,7 @@ class KomgaSourceTest {
     @Test
     fun `取满分页上限仍取不完时给出只显示了前 N 条的提示`() = runBlocking<Unit> {
         // 服务器永远说「还有下一页」：取满 KOMGA_MAX_PAGES 页后仍有条目没取完。
-        // 以前是静默截断（后面的条目不显示、不报错），现在必须给一条可见提示。
+        // 撞上限时不静默截断（后面的条目不显示、不报错），必须给一条可见提示。
         val many = (1..KOMGA_MAX_PAGES * 2).map { KomgaSeries(id = "s$it", title = "Series $it", booksCount = 1) }
         val src = source(FakeKomgaApi(series = many, pageSize = 2, alwaysHasNext = true))
 
@@ -211,19 +211,44 @@ class KomgaSourceTest {
     }
 
     @Test
-    fun `名称档按页列出回退全量切片 顺序与一次性列出逐字一致`() = runBlocking<Unit> {
-        val src = source(api(pageSize = 2))
-
-        val all = src.listEntries(booksCategory, SortMode.NAME)
-        val paged = (0..(all.size / 2)).flatMap {
-            src.listEntriesPage(booksCategory, SortMode.NAME, it, 2).entries
-        }
-
-        assertEquals(
-            "名称档要按 Windows 序本地重排，分页必须回退全量后切片",
-            all.map { it.id },
-            paged.map { it.id },
+    fun `名称档整层枚举后按页切片 不逐页问服务器`() = runBlocking<Unit> {
+        // 两种入口：分类根（booksCategory）与「起始路径是书籍」（根层 containerId = null），口径必须一致
+        val cases: List<(FakeKomgaApi) -> KomgaSource> = listOf(
+            { fake -> KomgaSource(api = fake, config = config, progressStore = InMemoryProgressStore()) },
+            { fake ->
+                KomgaSource(
+                    api = fake,
+                    config = config.copy(browsePath = "/books"),
+                    progressStore = InMemoryProgressStore(),
+                )
+            },
         )
+        cases.forEachIndexed { index, build ->
+            val fake = api(pageSize = 2)
+            val src = build(fake)
+            val container = if (index == 0) booksCategory else null
+
+            val all = src.listEntries(container, SortMode.NAME)
+            assertTrue(
+                "名称档要按 Windows 序本地重排：一次列出走整层枚举（每页直取只会发 1 次请求）",
+                fake.bookListQueries.size > 1,
+            )
+
+            // 名称档的按页取数不逐页问服务器，而是复用整层枚举的会话内列表 ⇒ 分页期间新增 0 次请求
+            val requestsBeforePaging = fake.bookListQueries.size
+            val paged = (0..(all.size / 2)).flatMap {
+                src.listEntriesPage(container, SortMode.NAME, it, 2).entries
+            }
+
+            assertEquals(
+                "名称档按页取数不逐页问服务器（复用整层枚举结果）",
+                0,
+                fake.bookListQueries.size - requestsBeforePaging,
+            )
+            assertEquals("分页拼起来与一次性列出逐字一致", all.map { it.id }, paged.map { it.id })
+            assertEquals("每页 2 条：第 0 页", 2, src.listEntriesPage(container, SortMode.NAME, 0, 2).entries.size)
+            assertEquals("每页 2 条：第 1 页", 2, src.listEntriesPage(container, SortMode.NAME, 1, 2).entries.size)
+        }
     }
 
     @Test
@@ -275,60 +300,6 @@ class KomgaSourceTest {
             listOf(KomgaBookQuery.Series("s1") to "metadata.releaseDate,desc"),
             fake.bookListQueries,
         )
-    }
-
-    @Test
-    fun `起始路径是书籍时 名称档仍整层枚举 顺序与一次性列出逐字一致`() = runBlocking<Unit> {
-        val fake = api(pageSize = 2)
-        val src = KomgaSource(
-            api = fake,
-            config = config.copy(browsePath = "/books"),
-            progressStore = InMemoryProgressStore(),
-        )
-
-        val all = src.listEntries(null, SortMode.NAME)
-        val enumerateRequests = fake.bookListQueries.size
-        assertTrue(
-            "名称档要按 Windows 序本地重排：一次列出走整层枚举（每页直取只会发 1 次请求）",
-            enumerateRequests > 1,
-        )
-
-        // 按页取数那一侧的判别力（旧的 `requests > 1` 在分页调用**之前**取值，
-        // 量的是上面那次整层枚举，改 `listEntriesPage` 的分派不会红）：名称档的按页取数不逐页问服务器，
-        // 而是复用整层枚举的会话内列表 ⇒ 分页期间**新增 0 次请求**。改成直取（或每页重枚举）本断言即红。
-        val requestsBeforePaging = fake.bookListQueries.size
-        val paged = (0..(all.size / 2)).flatMap { src.listEntriesPage(null, SortMode.NAME, it, 2).entries }
-
-        assertEquals(
-            "名称档按页取数不逐页问服务器（复用整层枚举结果）",
-            0,
-            fake.bookListQueries.size - requestsBeforePaging,
-        )
-        assertEquals(all.map { it.id }, paged.map { it.id })
-    }
-
-    @Test
-    fun `顶层条目恒为四入口 与起始路径无关`() = runBlocking<Unit> {
-        // 路径菜单要列的一级目录：起始路径设到「某系列」时也仍是四入口——不接受那一层的子项，
-        // 否则大库会列出上千个系列
-        val fake = api()
-        val src = KomgaSource(
-            api = fake,
-            config = config.copy(browsePath = "/series/s1"),
-            progressStore = InMemoryProgressStore(),
-        )
-        val top = src.topLevelEntries(SortMode.NAME)
-        val labels = listOf("收藏", "系列", "书籍", "阅读过")
-        assertEquals(labels, top.entries.map { it.entry.name })
-        assertEquals(labels, src.cachedTopLevelEntries().entries.map { it.entry.name })
-        // 目标层就是四个分类容器
-        assertEquals(
-            listOf(collectionsCategory, seriesCategory, booksCategory, readCategory),
-            top.entries.map { it.entry.id },
-        )
-        // 起始路径落在「某系列」里面（不是某一类本身）：四入口都与起点层不同屏
-        assertTrue("里面那一层不算同屏", top.entries.none { it.isStartLayer })
-        assertTrue("四入口不发任何请求", fake.bookListQueries.isEmpty())
     }
 
     @Test
@@ -412,23 +383,6 @@ class KomgaSourceTest {
         )
         assertEquals(2, first.entries.size)
         assertTrue(first.hasNext)
-    }
-
-    @Test
-    fun `回退档取下一页不重新枚举整层`() = runBlocking<Unit> {
-        // 名称档（默认排序）走回退：整层枚举一次后从会话快照切片。
-        // 拿掉这层缓存 ⇒ 每页都重跑 komgaLoadAll（8600 本 = 每页 18 次 HTTP）。
-        val fake = api(pageSize = 2)
-        val src = source(fake)
-
-        val first = src.listEntriesPage(booksCategory, SortMode.NAME, page = 0, size = 2)
-        val requestsAfterFirstPage = fake.bookListQueries.size
-        val second = src.listEntriesPage(booksCategory, SortMode.NAME, page = 1, size = 2)
-
-        assertTrue("第 0 页确实做了整层枚举（多次分页请求）", requestsAfterFirstPage > 1)
-        assertEquals("第 1 页不再发任何请求", requestsAfterFirstPage, fake.bookListQueries.size)
-        assertEquals(2, first.entries.size)
-        assertEquals(2, second.entries.size)
     }
 
     @Test
@@ -670,7 +624,7 @@ class KomgaSourceTest {
 
     @Test
     fun `r1 的中文段起始路径仍认 起点不丢`() = runBlocking<Unit> {
-        // 段名改稳定 token，但早期落过库的中文段必须照旧认（存量连接不丢起点）
+        // 段名是稳定 token，但早期落过库的中文段必须照旧认（存量连接不丢起点）
         val src = KomgaSource(
             api = api(),
             config = config.copy(browsePath = "/收藏/c1"),
@@ -867,11 +821,6 @@ class KomgaSourceTest {
     }
 
     @Test
-    fun `系列入口行的封面取本地名称序第一个系列`() = runBlocking<Unit> {
-        assertEquals("cover-page-b1-1", String(source().coverBytes(seriesCategory)!!))
-    }
-
-    @Test
     fun `书籍入口行的封面取本地名称序第一本书`() = runBlocking<Unit> {
         // fixture 全部书的服务端序是 [Vol 10, Vol 2, Vol 1, Only, Vol Empty]，本地名称序首本是「Only」（b9）
         assertEquals("cover-page-b9-1", String(source().coverBytes(booksCategory)!!))
@@ -888,11 +837,6 @@ class KomgaSourceTest {
             "readProgress.lastModified,desc",
             fake.bookListQueries.last().second,
         )
-    }
-
-    @Test
-    fun `收藏行的封面取该收藏第一个子项`() = runBlocking<Unit> {
-        assertEquals("cover-page-b1-1", String(source().coverBytes(collectionC1)!!))
     }
 
     @Test

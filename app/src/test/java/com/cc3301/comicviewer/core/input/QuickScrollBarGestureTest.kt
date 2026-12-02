@@ -84,15 +84,12 @@ class QuickScrollBarGestureTest {
     }
 
     @Test
-    fun `抬手清按住 二次抬手无效果`() {
+    fun `抬手或取消都清按住 二次抬手无效果`() {
         gesture.handle(QuickScrollBarInput.Down(y = 1000f))
         assertEquals(listOf(QuickScrollBarEffect.Hold(false)), gesture.handle(QuickScrollBarInput.Up))
         assertFalse(gesture.holding)
         assertTrue(gesture.handle(QuickScrollBarInput.Up).isEmpty())
-    }
 
-    @Test
-    fun `手势被取消同样清按住`() {
         gesture.handle(QuickScrollBarInput.Down(y = 1000f))
         assertEquals(listOf(QuickScrollBarEffect.Hold(false)), gesture.handle(QuickScrollBarInput.Cancel))
         assertFalse(gesture.holding)
@@ -184,16 +181,12 @@ class QuickScrollBarGestureTest {
     // --- 哪种效果算一次「动作」：界面据此刷新出现/隐藏计时 ---
 
     @Test
-    fun `拖动定位与带内滚轮都算一次动作`() {
+    fun `拖动定位与带内滚轮算动作 按住与松手不算`() {
         assertTrue(QuickScrollBarEffect.Seek(0, 0).countsAsActivity())
         // 带内滚轮**必须**算进来：它由滑条代列表滚，不一定改变首个可见条目索引（网格档一行 ≈ 220dp
         // > 一个滚轮单位的 64dp），界面那条「滚动读数变了才现身」的订阅会漏掉它 → 连续带内滚轮时
         // 滑条会在滚动中淡出
         assertTrue(QuickScrollBarEffect.ScrollBy(64f).countsAsActivity())
-    }
-
-    @Test
-    fun `按住与松手不算动作 倒计时由界面按按住状态冻结`() {
         // 「按住或拖动期间不计时」是另一条规则（界面按 Hold 冻结倒计时），不靠活动计数
         assertFalse(QuickScrollBarEffect.Hold(true).countsAsActivity())
         assertFalse(QuickScrollBarEffect.Hold(false).countsAsActivity())

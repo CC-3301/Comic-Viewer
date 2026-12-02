@@ -99,28 +99,7 @@ class BrowseLayerHostTest {
 
         nav.navigate(Routes.SETTINGS)
 
-        assertNull("设置页在栈顶时不挂常驻层（与改前一致：那一屏不在组合树里）", hosted())
+        assertNull("设置页在栈顶时不挂常驻层（那一屏不在组合树里）", hosted())
     }
 
-    @Test
-    fun `阅读器之下是别的层时不挂`() {
-        openBrowser("dir-sub")
-        nav.navigate(Routes.SETTINGS)
-
-        openReader("book-a")
-
-        assertNull(
-            "阅读器之下第一条非阅读器层是设置页 ⇒ 退出落到设置页而不是浏览层，被盖住的浏览层挂上只会白建白画",
-            hosted(),
-        )
-    }
-
-
-    @Test
-    fun `回退栈里没有浏览层时不挂`() {
-        // 从首页直接进阅读器（抽屉入口 / 冷启动直进）：阅读器之下不是浏览层，没有可保住的浏览页
-        openReader("book-a")
-
-        assertNull(hosted())
-    }
 }

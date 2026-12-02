@@ -1124,7 +1124,7 @@ internal fun BrowserGridCell(
         spacing = GRID_CELL_SPACING,
         modifier = Modifier.noRippleClick(onClick = onOpen),
         // 封面槽：本帧给槽的固定尺寸就是**封面盒**（名字块高已被预算让出，见 [GridCellFrame]），
-        // 槽内按同一份纯函数复算盒 ⇒ 两者恒等；未触发收缩时盒 = 格宽 × 格高（竖屏与 3/4 格逐像素同改动前）
+        // 槽内按同一份纯函数复算盒 ⇒ 两者恒等；未触发收缩时盒 = 格宽 × 格高
         cover = {
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize(),

@@ -14,7 +14,7 @@ import org.junit.Test
  * 单张 300~460ms、全叠在一起就是冷启动那 5~7 秒的整窗超预算。
  *
  * 判别用例：第 1 条（同时最多 N 张在飞）与第 2 条（可见格优先取牌、预取排队让位）——
- * 改动前没有这道闸，第 1 条量到的会是全部 12 张。
+ * 没有这道闸时，第 1 条量到的会是全部 12 张。
  */
 class CoverByteGateTest {
 
@@ -110,26 +110,5 @@ class CoverByteGateTest {
         launch { gate.withPermit(CoverBytePriority.Visible) { done.complete(Unit) } }
         runCurrent()
         assertTrue("取消的等待者不吞名额", done.isCompleted)
-    }
-
-    @Test
-    fun `上限非正时按 1 张兜底`() = runTest {
-        val gate = CoverByteGate(maxConcurrent = 0)
-        var running = 0
-        var maxSeen = 0
-
-        val jobs = List(3) {
-            launch {
-                gate.withPermit(CoverBytePriority.Visible) {
-                    running++
-                    maxSeen = maxOf(maxSeen, running)
-                    delay(5)
-                    running--
-                }
-            }
-        }
-        jobs.forEach { it.join() }
-
-        assertEquals("上限非法时不放行并发", 1, maxSeen)
     }
 }

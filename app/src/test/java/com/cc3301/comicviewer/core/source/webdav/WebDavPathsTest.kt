@@ -11,31 +11,31 @@ import org.junit.Test
 class WebDavPathsTest {
 
     @Test
-    fun `规范化补前导斜杠 折叠重复 去末尾斜杠`() {
-        assertEquals("/", WebDavPaths.normalize(""))
-        assertEquals("/", WebDavPaths.normalize("/"))
-        assertEquals("/a/b", WebDavPaths.normalize("a/b"))
-        assertEquals("/a/b", WebDavPaths.normalize("//a//b//"))
-        assertEquals("/a/b", WebDavPaths.normalize("./a/./b"))
-    }
+    fun `路径规范化 子父 与包含判定 共用表`() {
+        // normalize：补前导斜杠、折叠重复、去末尾斜杠、去 `.` 段
+        listOf(
+            "" to "/",
+            "/" to "/",
+            "a/b" to "/a/b",
+            "//a//b//" to "/a/b",
+            "./a/./b" to "/a/b",
+        ).forEach { (input, expected) ->
+            assertEquals("normalize($input)", expected, WebDavPaths.normalize(input))
+        }
 
-    @Test
-    fun `含上跳段直接拒绝 防止越出 DAV 根`() {
-        assertThrows(IllegalArgumentException::class.java) { WebDavPaths.normalize("/a/../b") }
-        assertThrows(IllegalArgumentException::class.java) { WebDavPaths.normalize("..") }
-    }
+        // 含上跳段直接拒绝，防止越出 DAV 根
+        listOf("/a/../b", "..").forEach { path ->
+            assertThrows(IllegalArgumentException::class.java) { WebDavPaths.normalize(path) }
+        }
 
-    @Test
-    fun `子路径与父路径`() {
+        // 子路径与父路径
         assertEquals("/a/b", WebDavPaths.child("/a", "b"))
         assertEquals("/x", WebDavPaths.child("/", "x"))
         assertEquals("/", WebDavPaths.parent("/a"))
         assertEquals("/a", WebDavPaths.parent("/a/b"))
         assertNull(WebDavPaths.parent("/"))
-    }
 
-    @Test
-    fun `包含判定按段比较 不按字符前缀`() {
+        // 包含判定按段比较，不按字符前缀
         assertTrue(WebDavPaths.isWithin("/", "/ab/c"))
         assertTrue(WebDavPaths.isWithin("/a", "/a/b"))
         assertFalse(WebDavPaths.isWithin("/a", "/ab"))

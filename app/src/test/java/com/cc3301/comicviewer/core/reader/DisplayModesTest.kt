@@ -36,12 +36,6 @@ class DisplayModesTest {
     }
 
     @Test
-    fun `其他按键不处理`() {
-        assertNull(volumeKeyAction(4, enabled = true))     // KEYCODE_BACK
-        assertNull(volumeKeyAction(0, enabled = true))
-    }
-
-    @Test
     fun `音量键单击与长按连发每一发都跳页 松开只消费`() {
         // 单击 = repeatCount 0 的 DOWN；长按 = 同一 action 的连发（安卓把 repeatCount 递增后再送进来）
         assertEquals(VolumeKeyEvent.ADVANCE, volumeKeyEvent(KEY_ACTION_DOWN, repeatCount = 0))
@@ -52,7 +46,9 @@ class DisplayModesTest {
     }
 
     @Test
-    fun `音量键以外的 key action 一律交回系统`() {
+    fun `音量键以外的按键与 key action 一律交回系统`() {
+        assertNull(volumeKeyAction(4, enabled = true))     // KEYCODE_BACK
+        assertNull(volumeKeyAction(0, enabled = true))
         assertEquals(VolumeKeyEvent.IGNORE, volumeKeyEvent(2, repeatCount = 0))     // ACTION_MULTIPLE
         assertEquals(VolumeKeyEvent.IGNORE, volumeKeyEvent(-1, repeatCount = 0))
     }

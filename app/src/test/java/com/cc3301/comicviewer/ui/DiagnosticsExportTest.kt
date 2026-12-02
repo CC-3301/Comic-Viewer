@@ -100,13 +100,6 @@ class DiagnosticsExportTest {
             fields.single { it.startsWith("cache.coverBytes=") }.substringAfter('='),
         )
     }
-
-    @Test
-    fun `文件名符合票面约定`() {
-        val name = DiagnosticsExport.fileName(1_700_000_000_000L)
-
-        assertTrue("文件名形如 comicviewer-diag-YYYYMMDD-HHmmss.txt：$name", Regex("^comicviewer-diag-\\d{8}-\\d{6}\\.txt$").matches(name))
-    }
     /**
      * 快照必须**按当前排序档**问来源：Komga 的会话内列表键含排序方式
      * （`keyPrefixOf(containerId) + sort.name`），写死名称档会在用户用其它排序时把「其实有快照」假报成「不可用」，

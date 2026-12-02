@@ -4,7 +4,9 @@ import java.io.File
 import com.cc3301.comicviewer.core.source.zip.FileRandomAccess
 import com.cc3301.comicviewer.core.source.zip.RandomAccessBytes
 
-/** java.io.File 后端：契约测试 temp dir 与无 SAF 场景使用 */
+/**
+ * 测试用的真实文件系统后端：给需要真目录/真压缩包的用例提供 \`FsBackend\`，生产无调用点。
+ */
 class FileNode(val file: File) : FsNode {
     override val id: String = file.absolutePath
     override val name: String = file.name

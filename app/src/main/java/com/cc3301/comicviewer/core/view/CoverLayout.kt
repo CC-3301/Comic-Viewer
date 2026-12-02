@@ -82,7 +82,7 @@ object CoverLayout {
      * 收缩后名字行恒有位置（可用高度由格子的骨架把「上限里名字块之外的高度」让给封面而来，
      * 见 `ui/GridCellFrame.kt` 的 `GridCellFrame`）。
      *
-     * 未触发收缩时宽**逐像素**等于格宽（`baseHeight / baseHeight == 1`），竖屏与 3/4 格因此与改动前一致。
+     * 未触发收缩时宽**逐像素**等于格宽（`baseHeight / baseHeight == 1`）。
      * [availableHeight] 非有限（NaN/无穷）时按「无上限」处理（盒 = 格宽 × 格高），不塌成 0。
      */
     fun gridCellSize(cellWidth: Float, availableHeight: Float): CoverSize {

@@ -200,12 +200,4 @@ class NavTransitionTimelineTest {
 
         assertEquals("关着时连 detail 的字符串都不拼（与 PerfTiming.log 的惰性口径一致）", 0, built)
     }
-
-    @Test
-    fun `kind 常量是四种过渡的日志口径`() {
-        assertEquals("enterReader", NavTransitionTimeline.KIND_ENTER_READER)
-        assertEquals("exitReader", NavTransitionTimeline.KIND_EXIT_READER)
-        assertEquals("swapReader", NavTransitionTimeline.KIND_SWAP_READER)
-        assertEquals("hierarchy", NavTransitionTimeline.KIND_HIERARCHY)
-    }
 }

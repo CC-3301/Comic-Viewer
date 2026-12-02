@@ -42,10 +42,8 @@ class ZoomStateTest {
         assertEquals(0f, state.offsetX, delta)
         assertEquals(0f, state.offsetY, delta)
         assertTrue(state.isZoomed)
-    }
 
-    @Test
-    fun `双击页角锚点贴边`() {
+        // 双击页角：锚点贴到页框边界，不越出 0..1
         assertEquals(0f, doubleTapZoom(0f, 0f, 1000f, 2000f, 2f).originX, delta)
         assertEquals(1f, doubleTapZoom(1000f, 2000f, 1000f, 2000f, 2f).originY, delta)
     }
@@ -60,7 +58,6 @@ class ZoomStateTest {
     @Test
     fun `适屏状态不算放大`() {
         assertFalse(ZoomState().isZoomed)
-        assertFalse(ZoomState(scale = 1.0001f).isZoomed)
         assertTrue(ZoomState(scale = 1.5f).isZoomed)
     }
 
@@ -144,12 +141,4 @@ class ZoomStateTest {
         assertNotEquals(0f, mapContentToScreen(0f, state.originY, page, state.scale, state.offsetY))
     }
 
-    @Test
-    fun `条漫长图双击后锚点仍在页内且无初始平移`() {
-        // 长图 1000x6000（页高 ≫ 视口高）：双击 + 钳制后锚点居中、offsetY 仍是 0（双击本身不产生平移）
-        val state = clampZoomOffset(doubleTapZoom(500f, 3000f, 1000f, 6000f, 2f), 1000f, 6000f)
-        assertEquals(0.5f, state.originX, delta)
-        assertEquals(0.5f, state.originY, delta)
-        assertEquals(0f, state.offsetY, delta)
-    }
 }

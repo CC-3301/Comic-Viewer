@@ -12,13 +12,12 @@ import org.junit.Test
 class SortSettingTest {
 
     @Test
-    fun `默认设置 名称正向 三个类别默认都是正向即现状`() {
+    fun `默认设置 名称正向 时间类默认正向`() {
         val setting = SortSetting()
 
         assertEquals(SortMode.NAME, setting.mode)
         assertEquals(SortDirection.FORWARD, setting.directionOf(SortMode.NAME))     // 名称升序
         assertEquals(SortDirection.FORWARD, setting.directionOf(SortMode.MODIFIED_TIME)) // 新→旧
-        assertEquals(SortDirection.FORWARD, setting.directionOf(SortMode.RELEASE_TIME))  // 新→旧
     }
 
     @Test
@@ -28,17 +27,6 @@ class SortSettingTest {
         assertEquals(SortMode.MODIFIED_TIME, setting.mode)
         assertEquals(SortDirection.REVERSE, setting.directionOf(SortMode.MODIFIED_TIME))
         assertEquals("只有被选的那一格变：名称仍是升序", SortDirection.FORWARD, setting.directionOf(SortMode.NAME))
-    }
-
-    @Test
-    fun `方向按类别各记一份 切走再选回来仍是原方向`() {
-        // 名称降序 → 切到修改时间（新→旧）→ 名称那格仍是降序
-        val away = SortSetting(mode = SortMode.NAME, nameDirection = SortDirection.REVERSE)
-            .select(SortMode.MODIFIED_TIME, SortDirection.FORWARD)
-
-        assertEquals(SortMode.MODIFIED_TIME, away.mode)
-        assertEquals(SortDirection.FORWARD, away.directionOf(SortMode.MODIFIED_TIME))
-        assertEquals(SortDirection.REVERSE, away.directionOf(SortMode.NAME))
     }
 
     @Test

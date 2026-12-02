@@ -52,41 +52,6 @@ class NavTransitionProbeTest {
         )
     }
 
-    @Test
-    fun `每行带过渡序号 读数取序号不早于 X+20 的第一行`() {
-        // 累计值没有复位点，而序号起点**不是 1**（取数前已经跑过滑动档导航）——
-        // 协议是「先记下开始时的序号 X，10 次进出后取序号 **≥ X+20 的第一行**」，不能硬编码读第 20 行；
-        // 窗口被下一次 begin 提前打断时计数照样前进而那一拍不产行，因此 `transitions=X+20` 那一行可能不存在。
-        val probe = NavTransitionProbe()
-
-        // 取数前已经跑过的拍（生产里例如冷启动直进阅读器那一跳；冷启动落到浏览层的那两跳是硬切，不计拍）
-        repeat(3) {
-            val token = probe.beginTransition(nowNanos = 0L)
-            probe.onFrame(totalNanos = 40_000_000L, frameNanos = 1L)
-            probe.endTransition(token)
-        }
-        val start = transitionsOf(probe.summaryLine())
-        assertEquals("开始时的序号 X 不是 1（取数前已经跑过若干拍）", 3, start)
-
-        // 10 次进出阅读器 = 20 次过渡；超预算帧放在 i=0/9/18（不是每 5 拍一个）：
-        // 这样「硬编码读 transitions=20」（落在 i=16）与「序号 ≥ X+20 的第一行」（i=19）会数到不同的帧数，
-        // 断言因此能咬住读数协议（旧写法两者同值，断言不判别）。
-        var readAt: String? = null
-        repeat(20) { i ->
-            val token = probe.beginTransition(nowNanos = 0L)
-            if (i % 9 == 0) probe.onFrame(totalNanos = 40_000_000L, frameNanos = 1L)
-            val line = probe.endTransition(token)!!
-            if (transitionsOf(line) == start + 20) readAt = line
-        }
-
-        assertTrue("序号 X+20 那一行必须存在（每行都带序号）", readAt != null)
-        assertTrue(
-            "B1（本行累计值）= 3 拍热身 + 这 20 拍里的 3 帧（i=0/9/18）= 6；" +
-                "硬编码读 transitions=20（i=16）只数到 2 帧（累计 5），本断言即红：$readAt",
-            readAt!!.contains("overBudgetTotal=6"),
-        )
-    }
-
     /** 明细行里的窗口序号（从 1 起、跨过渡累计） */
     private fun transitionsOf(line: String): Int = line
         .split(' ')

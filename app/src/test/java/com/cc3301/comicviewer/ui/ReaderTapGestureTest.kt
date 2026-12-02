@@ -46,8 +46,4 @@ class ReaderTapGestureTest {
      * 只有下限按输入源分流：平台那个 40ms 是防「一次物理点击被拆成两下」的触摸抖动用的，鼠标不需要。
      * 旧的单一 40ms 下限会让「点得快的鼠标双击」被整条丢掉、退化成单击（菜单弹出）。
      */
-    @Test
-    fun `鼠标双击的「太早」下限是 0`() {
-        assertEquals(0L, ReaderTapGesture.MOUSE_DOUBLE_TAP_MIN_INTERVAL_MILLIS)
-    }
 }

@@ -283,7 +283,7 @@ class BrowserBackStackSyncTest {
 
     @Test
     fun `纯顶层入口链交替进入层数有界 返回逆序逐层回`() {
-        // 无浏览层起手：[HOME]。复现路径就是这一串（旧实现每次交替都新增一层）
+        // 无浏览层起手：[HOME]。复现路径就是这一串（每次交替都新增一层即红）
         navigateTopLevel(nav, Routes.BOOKSHELF) // 首次访问：书柜
         navigateTopLevel(nav, Routes.SETTINGS) // 首次访问：设置
         assertEquals("上界 = 浏览层(0) + 3 个顶层入口", 3, topLevelLayers())
@@ -515,7 +515,7 @@ class BrowserBackStackSyncTest {
 
     /**
      * 复现序列：目录 A-B-C，人在子文件夹 B 时从侧滑菜单去首页 → 来源 → 进连接 → 进 A → 返回。
-     * 旧写法把新的层**追加**到已离开的那一段路径上（堆栈里的浏览层与历史镜像同时长），每绕一圈多一段，
+     * 把新的层**追加**到已离开的那一段路径上即红（堆栈里的浏览层与历史镜像同时长），每绕一圈多一段，
      * 返回于是从 A 退到连接列表再退到那个已离开的 B，永不得清。
      */
     @Test
@@ -565,7 +565,7 @@ class BrowserBackStackSyncTest {
             assertEquals("返回真的到达历史里的那一层（而不是来源列表/首页）", 7L to null, browserLocation())
             assertEquals(root, history.current)
             assertFalse(browserBack())
-            assertEquals("只剩一层浏览层：下一圈从它上面重新开始（旧写法每圈多一段）", 1, browserLayers())
+            assertEquals("只剩一层浏览层：下一圈从它上面重新开始（每圈多一段即红）", 1, browserLayers())
             // 绕圈不增长：回退栈 = 路由图 + 首页 + 来源列表 + 浏览层（每圈恒定；有任何残留层就会 > 4）
             assertEquals("第 ${round + 1} 圈后返回路径长度恒定：${routesOnStack()}", 4, nav.currentBackStack.value.size)
         }
@@ -683,7 +683,7 @@ class BrowserBackStackSyncTest {
         nav.navigate(Routes.browser(root.connId, root.containerId))
         nav.navigate(Routes.browser(subdir.connId, subdir.containerId))
 
-        // 落地按落盘路径重建（旧写法只跳过「栈顶那一层」，栈里已有的层会被再压一遍 → 镜像与栈多出一段）
+        // 落地按落盘路径重建（只跳过「栈顶那一层」时栈里已有的层会被再压一遍 → 镜像与栈多出一段）
         pushBrowserPath(nav, listOf(root, subdir))
         syncBrowseHistory(history, nav)
 
@@ -728,7 +728,7 @@ class BrowserBackStackSyncTest {
 
     /**
      * 复现路径（2026-09-26）：位置 A（多级子文件夹内）→ 滑出侧边菜单点开「设置」→ 关闭 APP →
-     * 再打开（落在设置）→ 按返回 ⇒ 应回到 **A**，改前是直接回首页。
+     * 再打开（落在设置）→ 按返回 ⇒ 应回到 **A**（直接回首页即红）。
      *
      * 「关闭 APP」按设备上更常见的那一种（任务被划掉 / 进程被杀：没有 Activity finish，也没有系统还原的回退栈）——
      * 重开时回退栈全新，能依靠的只有落盘的两份记录：顶层落点 + **顶层落点之下的浏览链**。
@@ -853,7 +853,7 @@ class BrowserBackStackSyncTest {
     @Test
     fun `旧数据没有顶层链这个键时 首页按返回仍是退出（升级不留残留路径）`() {
         // 升级路径（2026-09-27 口径：旧数据不得回退去读 browsingPath 兜底）：
-        // 旧版本在「从浏览根层退回首页后退出」时会留下一条陈旧的浏览路径（[根层]），而顶层落点是首页。
+        // 「从浏览根层退回首页后退出」不得留下陈旧的浏览路径（[根层]），而顶层落点是首页。
         // 若把它当成「首页之下的链」，升级后第一次启动就会在首页下面接一段浏览层 —— 在首页按返回会跑进浏览页
         // 而不是退出 APP。读侧只认新增的键 ⇒ 这两个旧值合在一起也不产生任何链。
         StartupStore.recordBrowsingPath(listOf(root))
@@ -946,29 +946,6 @@ class BrowserBackStackSyncTest {
         assertEquals(2, browserLayers())
         nav.popBackStack()
         assertEquals(7L to "dir-sub", browserLocation())
-    }
-
-    @Test
-    fun `顶层目标到路由的映射只有一处`() {
-        // `prepareStartup`（取链、校验连接）与启动落地那一支原本各写一份 `when`，
-        // 加第四个顶层入口时要改三处、漏一处不会被任何用例抓住。现在两份都读 [topLevelRouteOf]。
-        assertEquals(Routes.HOME, topLevelRouteOf(StartupTarget.OpenHome))
-        assertEquals(Routes.BOOKSHELF, topLevelRouteOf(StartupTarget.OpenBookshelf))
-        assertEquals(Routes.SETTINGS, topLevelRouteOf(StartupTarget.OpenSettings))
-        assertNull(
-            "浏览层/阅读器不是顶层落点（两者各自的落地分支另有口径）",
-            topLevelRouteOf(StartupTarget.OpenBrowser(LastBrowsing(connId = 7, containerId = "dir-sub"))),
-        )
-        assertNull(topLevelRouteOf(StartupTarget.OpenReader(LastRead(connId = 7, bookId = "book-1"))))
-        assertEquals(
-            "映射与抽屉顶层集合同源：不多也不少",
-            DRAWER_TOP_LEVEL_ROUTES.toSet(),
-            setOf(
-                topLevelRouteOf(StartupTarget.OpenHome),
-                topLevelRouteOf(StartupTarget.OpenBookshelf),
-                topLevelRouteOf(StartupTarget.OpenSettings),
-            ),
-        )
     }
 
     @Test

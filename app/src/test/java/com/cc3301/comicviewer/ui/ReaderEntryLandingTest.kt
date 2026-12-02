@@ -275,7 +275,7 @@ class ReaderEntryLandingTest {
         // 兜底分支先开书、后领票号，
         // 而开书是可能阻塞的来源调用（慢来源上可达秒级）⇒ 先发起的那次落地因开书慢而完成得晚，
         // 反而领到**更大**的票号——「后到的旧写不得覆盖更新的记录」于是失效（守卫只看号的大小）。
-        // 判别力：把 issue() 挪回 fallbackPreludeEntry 之后（= 旧写法）本条即红。
+        // 判别力：把 issue() 挪回 fallbackPreludeEntry 之后（= 把 issue() 挪到兜底开书之后）本条即红。
         val src = source()
         val openingStarted = CompletableDeferred<Unit>()
         val slowOpen = CompletableDeferred<Unit>()

@@ -32,7 +32,7 @@ import org.junit.Test
  * - 取数失败还装槽（目标层于是拿到一台空的取数器、进哪层都是「此目录没有内容」）⇒ `预取失败不留槽…` 红；
  * - 取消被当成「这一份没取到」（于是照常返回）⇒ `预取被取消 上抛且不留槽` 红；
  * - 返回上级那一段不再受取消约束（照样弹）⇒ `预取被取消 整条路都不弹栈` 红；
- * - 返回上级不等取数（白闪回到改前）⇒ `返回上级 先装槽再弹` 红；
+ * - 返回上级不等取数（白闪）⇒ `返回上级 先装槽再弹` 红；
  * - 返回上级跨连接也用本层来源取数（取错库）⇒ `返回上级 跨连接…` 红；
  * - 返回上级取数失败或超时不弹（返回键卡死）⇒ `返回上级 取数失败也照样弹` / `返回上级 预取超时也照样弹` 红。
  */
@@ -288,34 +288,29 @@ class BrowseHandoffTest {
     }
 
     @Test
-    fun `返回上级 取数失败也照样弹`() = runBlocking<Unit> {
-        val handoff = LayerHandoff(now = { 0L })
-        var pops = 0
-
+    fun `返回上级 取数失败与预取超时都照样弹`() = runBlocking<Unit> {
+        // 断网：父层自己加载，不许把返回键扣住
+        val failed = LayerHandoff(now = { 0L })
+        var failedPops = 0
         popToParentLayer(
-            listing(FakeSource(total = 3, failure = IOException("离线")), handoff, connId = 7),
+            listing(FakeSource(total = 3, failure = IOException("离线")), failed, connId = 7),
             parent = BrowseLocation(connId = 7, containerId = "parent", containerName = "上级"),
-            pop = { pops++ },
+            pop = { failedPops++ },
         )
+        assertEquals("断网返回上级立刻返回（父层自己加载）", 1, failedPops)
+        assertNull("失败那份不装槽", failed.take(7, "parent", SortMode.NAME, false))
 
-        assertEquals("断网返回上级立刻返回（父层自己加载）", 1, pops)
-        assertNull("失败那份不装槽", handoff.take(7, "parent", SortMode.NAME, false))
-    }
-
-    @Test
-    fun `返回上级 预取超时也照样弹`() = runBlocking<Unit> {
-        val handoff = LayerHandoff(now = { 0L })
-        var pops = 0
-
+        // 慢来源：超时也放行，父层自己加载
+        val slow = LayerHandoff(now = { 0L })
+        var slowPops = 0
         popToParentLayer(
-            listing(FakeSource(total = 3, hang = true), handoff),
+            listing(FakeSource(total = 3, hang = true), slow),
             parent = BrowseLocation(connId = 7, containerId = "parent", containerName = "上级"),
             timeoutMillis = 30,
-            pop = { pops++ },
+            pop = { slowPops++ },
         )
-
-        assertEquals("慢来源上返回键不许被卡住", 1, pops)
-        assertNull("超时那份不装槽（父层自己加载）", handoff.take(7, "parent", SortMode.NAME, false))
+        assertEquals("慢来源上返回键不许被卡住", 1, slowPops)
+        assertNull("超时那份不装槽（父层自己加载）", slow.take(7, "parent", SortMode.NAME, false))
     }
 
     private companion object {

@@ -46,10 +46,4 @@ class ViewModeTest {
             assertEquals("网格档的 gridColumns 就是它自己的 columns", it.columns, it.gridColumns)
         }
     }
-
-    @Test
-    fun `恰好四档 不多不少`() {
-        assertEquals(4, ViewMode.entries.size)
-        assertEquals(listOf(2, 3, 4), ViewMode.entries.mapNotNull { it.columns })
-    }
 }

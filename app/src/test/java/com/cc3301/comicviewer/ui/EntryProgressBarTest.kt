@@ -24,31 +24,17 @@ import org.junit.Test
 class EntryProgressBarTest {
 
     @Test
-    fun `进度条高度是 6dp`() {
+    fun `进度条与暗底的规格值`() {
+        // 条高 6dp
         assertEquals(6.dp, PROGRESS_BAR_HEIGHT)
-    }
-
-    @Test
-    fun `轨道不透明度是 0_30`() {
+        // 暗底高度 = 条高（暗底与条同宽同高，不占布局；更宽的「带感」不采用）
+        assertEquals(PROGRESS_BAR_HEIGHT, GRID_PROGRESS_SCRIM_HEIGHT)
+        // 轨道 = 主题 onSurface 的 30% 不透明度
         assertEquals(0.30f, PROGRESS_TRACK_ALPHA, 0f)
-    }
-
-    @Test
-    fun `网格档暗底是黑 0_45 不透明度`() {
-        // 从渲染预览选定方案 A：条下先铺一层黑 45% 暗底（只网格档用），浅色封面上才看得清轨道
+        // 暗底是黑 45%：Color 通道是 8 bit，0.45 会被量化成 115/255 = 0.4509804，故按容差断言「就是 45% 这一档」
         assertEquals(Color.Black.copy(alpha = 0.45f), GRID_PROGRESS_SCRIM_COLOR)
-        // Color 的通道是 8 bit，0.45 会被量化成 115/255 = 0.4509804，故按容差断言「就是 45% 这一档」
         assertEquals(0.45f, GRID_PROGRESS_SCRIM_COLOR.alpha, 0.002f)
-    }
-
-    @Test
-    fun `网格档暗底高度等于条高 6dp`() {
-        // 取 6dp（= 条高，默认值）：暗底与条同宽同高，不占布局；更宽的「带感」不采用
-        assertEquals(6.dp, GRID_PROGRESS_SCRIM_HEIGHT)
-    }
-
-    @Test
-    fun `端帽是方头 不是 M3 默认的圆头`() {
+        // 端帽方头，不是 M3 默认的圆头
         assertEquals(StrokeCap.Butt, PROGRESS_BAR_STROKE_CAP)
         assertNotEquals(StrokeCap.Round, PROGRESS_BAR_STROKE_CAP)
     }

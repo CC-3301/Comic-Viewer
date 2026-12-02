@@ -52,7 +52,7 @@ internal fun startupBrowsePath(persisted: List<BrowseLocation>, target: BrowseLo
 /**
  * 启动落地的浏览历史重置：冷启动（含进程被杀后重建）里 NavController 的回退栈是全新的，
  * 落到某浏览层时栈里只有这条路径上的浏览页（根首页之下）——历史必须**重置为这条路径**（空路径表示本次落地没有
- * 浏览层，历史清空）。旧写法只在「连接 id 变了」时才清，同一连接的残留历史会让 `canGoBack` 为真，
+ * 浏览层，历史清空）。只在「连接 id 变了」时才清的话，同一连接的残留历史会让 `canGoBack` 为真，
  * 而返回处理器 `goBack()+popBackStack()` 于是落到一个不在回退栈上的层级（「一按返回就退出」的根因）。
  * 历史在已登记的路径上与回退栈里的浏览层保持一致（见 `docs/SPEC.md` 的 UI 骨架条「返回逐级」段，含所列未同步点），
  * 本函数是启动侧**唯一**的重置点（由 [BrowserBackStackSyncTest] 锁定）。

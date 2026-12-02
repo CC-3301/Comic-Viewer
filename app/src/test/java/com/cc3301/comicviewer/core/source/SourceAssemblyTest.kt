@@ -110,8 +110,8 @@ class SourceAssemblyTest {
     }
 
     @Test
-    fun `未知来源类型按配置损坏抛出 提示与旧文案逐字一致 且不碰任何依赖`() {
-        // 依赖四样都是取值闭包而不是值：这条出路原先就不碰 Context/Room，收口后照旧
+    fun `未知来源类型按配置损坏抛出 提示文案逐字一致 且不碰任何依赖`() {
+        // 依赖四样都是取值闭包而不是值：这条出路不碰 Context/Room
         //（下面是「碰了就地失败」的依赖，因此「碰了」会看得见）
         val failure = assertThrows(SourceAssemblyFailure.ConfigCorrupt::class.java) {
             SourceAssembly.build(
@@ -122,8 +122,8 @@ class SourceAssemblyTest {
 
         val message = failure.message.orEmpty()
         assertEquals(
-            "提示要与票 #136 之前的字面量逐字一致" +
-                "（旧代码是 \"来源类型未知（连接配置损坏），请重新添加该连接：\" + sourceType）：" + message,
+            "提示文案逐字一致" +
+                "（期望：\"来源类型未知（连接配置损坏），请重新添加该连接：\" + sourceType）：" + message,
             "来源类型未知（连接配置损坏），请重新添加该连接：OPDS",
             message,
         )

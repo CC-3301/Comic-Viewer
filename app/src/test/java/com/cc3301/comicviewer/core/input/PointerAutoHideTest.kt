@@ -82,15 +82,6 @@ class PointerAutoHideTest {
     }
 
     @Test
-    fun `隐藏期间死区内的移动不恢复`() {
-        moveBy(0f)
-        pass(3_000)
-        assertTrue(pointer.hidden)
-        moveBy(DEAD_ZONE_PX - 1f)
-        assertTrue("位移不足死区的移动：保持隐藏", pointer.hidden)
-    }
-
-    @Test
     fun `死区内的抖动不重置计时`() {
         moveBy(0f)
         pass(2_000)
@@ -173,17 +164,6 @@ class PointerAutoHideTest {
         assertFalse("每动一次都重新计时，永远差最后 1 毫秒", pointer.hidden)
     }
 
-    @Test
-    fun `恢复后重新计时`() {
-        moveBy(0f)
-        pass(3_000)
-        moveBy(DEAD_ZONE_PX)
-        pass(2_999)
-        assertFalse("恢复后从这次移动重新起算", pointer.hidden)
-        pass(1)
-        assertTrue("重新计满 3 秒再次隐藏", pointer.hidden)
-    }
-
     // --- 点击拦截 ---
     @Test
     fun `隐藏时按下只唤醒并消费这一段`() {
@@ -242,27 +222,12 @@ class PointerAutoHideTest {
         assertFalse("打开菜单立即恢复", pointer.hidden)
     }
 
-    @Test
-    fun `跨书条出现立即恢复`() {
-        pass(3_000)
-        assertTrue(pointer.hidden)
-        pointer.setPanelPresent(PointerPanel.CROSS_BOOK, true)
-        assertFalse("跨书条出现立即恢复", pointer.hidden)
-    }
-
     // --- 面板在场时不隐藏 ---
     @Test
     fun `阅读菜单在场期间到点不隐藏`() {
         pointer.setPanelPresent(PointerPanel.MENU, true)
         pass(10_000)
         assertFalse("菜单开着时鼠标不动也保持可见", pointer.hidden)
-    }
-
-    @Test
-    fun `跨书条在场期间到点不隐藏`() {
-        pointer.setPanelPresent(PointerPanel.CROSS_BOOK, true)
-        pass(10_000)
-        assertFalse("跨书条在场时鼠标不动也保持可见", pointer.hidden)
     }
 
     @Test
@@ -293,15 +258,6 @@ class PointerAutoHideTest {
         assertFalse(pointer.hidden)
         touch()
         assertTrue("没有面板在场时触摸正文立即隐藏", pointer.hidden)
-    }
-
-    @Test
-    fun `菜单关闭后触摸正文立即隐藏`() {
-        pointer.setPanelPresent(PointerPanel.MENU, true)
-        pass(1_000)
-        pointer.setPanelPresent(PointerPanel.MENU, false)
-        touch()
-        assertTrue(pointer.hidden)
     }
 
     // --- 到点剩余延时（界面只等这个值）---

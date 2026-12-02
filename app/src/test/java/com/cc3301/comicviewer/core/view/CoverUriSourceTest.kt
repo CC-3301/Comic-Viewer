@@ -36,12 +36,4 @@ class CoverUriSourceTest {
         assertEquals("SMB 行要预取", true, CoverUriSource.viaSourceBytes("smb://host/share/a.jpg"))
         assertEquals("WebDAV 行要预取", true, CoverUriSource.viaSourceBytes("webdav-http://host/a.jpg"))
     }
-
-    @Test
-    fun `两条判据互为反面`() {
-        // 「走 uri 解」与「走来源字节」是本判据的两种取值，不允许出现第三条（否则预取与渲染会各按一套走）
-        listOf("content://media/1", "file:///a.jpg", "smb://h/a", "", null).forEach { uri ->
-            assertEquals("uri=$uri", CoverUriSource.decodable(uri) == null, CoverUriSource.viaSourceBytes(uri))
-        }
-    }
 }

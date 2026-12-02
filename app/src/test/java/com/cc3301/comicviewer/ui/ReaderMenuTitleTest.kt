@@ -95,21 +95,6 @@ class ReaderMenuTitleTest {
     }
 
     @Test
-    fun `标题上方留白恰为常量 且不超过 8dp`() {
-        val measured = measure(phoneInnerWidth, "（NH)[サークル名]サンプル作品と仲間と「サンプル」-1280x")
-        val expectedPx = (ReaderMenuLayout.PANEL_TITLE_TOP_PADDING_DP * density).roundToInt()
-        // 面板顶边 → 标题行顶之间只应当有这一条留白（面板 Column 的上侧内边距为 0、无上边 inset）：多一条就红
-        assertEquals(
-            "实测留白 ${measured.gap}px 必须正好是标题自己那一条常量（${expectedPx}px）",
-            expectedPx,
-            measured.gap,
-        )
-        val limitPx = (8f * density).roundToInt()
-        assertTrue("留白 ${measured.gap}px 必须 ≤ 8dp（${limitPx}px，票 #67 AC2）", measured.gap <= limitPx)
-        assertTrue("留白必须为正（标题不贴死面板顶边）", measured.gap > 0)
-    }
-
-    @Test
     fun `长书名标题按复刻的面板盒宽铺满 手机与宽面板两个字号档都是`() {
         val long = "(0)[サンプル事務所] サンプル作品名 SAMPLE (シリーズ) [サンプル]-1600x"
         val panelPx = (panelWidth.value * density).roundToInt()

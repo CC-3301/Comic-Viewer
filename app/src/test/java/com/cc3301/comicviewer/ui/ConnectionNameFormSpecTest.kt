@@ -6,6 +6,7 @@ import com.cc3301.comicviewer.core.source.komga.KomgaConnectionConfig
 import com.cc3301.comicviewer.core.source.smb.SmbConnectionConfig
 import com.cc3301.comicviewer.core.source.webdav.WebDavConnectionConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,7 +147,7 @@ class ConnectionNameFormSpecTest {
 
     @Test
     fun `存量连接编辑保存后才切到新口径`() {
-        // 存量行：configJson 里没有 name 键，`connections.displayName` 列还是旧口径
+        // 存量行：configJson 里没有 name 键，`connections.displayName` 列里仍是历史列值
         // （SMB = `共享名 @ 主机`，WebDAV / Komga 带 scheme）。口径：不批量重算，
         // 编辑保存时才按新口径重算——decode 只读到空名称，于是列名落到自动拼名。
         val legacySmb = """{"host":"nas.local","share":"comics","rootPath":"manga","port":4450}"""
@@ -160,5 +161,31 @@ class ConnectionNameFormSpecTest {
 
         val legacyKomga = """{"baseUrl":"https://komga.example.com","apiKey":"key"}"""
         assertEquals("komga.example.com", save(KomgaFormSpec, KomgaFormSpec.decode(legacyKomga)).displayName)
+    }
+
+    /**
+     * 三个来源表单的**标签口径**：服务器地址只写字段名（不再带括号说明，也不写 http），
+     * WebDAV 其余字段沿用「（可空）」后缀，Komga 的认证两项就是「邮箱」「密码」。
+     */
+    @Test
+    fun `服务器地址字段标签只写字段名 其余字段不变`() {
+        val dav = WebDavFormSpec.fields.associate { it.key to it.label }
+        assertEquals("服务器地址", dav["baseUrl"])
+        assertFalse(
+            "服务器地址标签不再带括号说明：" + dav["baseUrl"],
+            dav["baseUrl"]!!.contains("（") || dav["baseUrl"]!!.contains("http"),
+        )
+        assertEquals(
+            listOf("name", "baseUrl", "rootPath", "username", "password"),
+            WebDavFormSpec.fields.map { it.key },
+        )
+        assertEquals("起始目录（可空）", dav["rootPath"])
+        assertEquals("用户名（可空）", dav["username"])
+        assertEquals("密码（可空）", dav["password"])
+
+        val komga = KomgaFormSpec.fields.associate { it.key to it.label }
+        assertEquals("服务器地址", komga["baseUrl"])
+        assertEquals("邮箱", komga["username"])
+        assertEquals("密码", komga["password"])
     }
 }

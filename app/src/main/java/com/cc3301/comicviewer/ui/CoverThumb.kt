@@ -66,7 +66,7 @@ sealed interface CoverSizing {
  * 裁剪目标 [CoverPlan.cropTarget] + 重取键 [CoverPlan.reloadKey]。`plan.route` 另吃一个实参 `entryId`
  * （查询鍵串里含条目 id，见 [CoverPlan.route]）——本键集不含它，因为「槽位身份 = 条目 id」今天成立
  * （两个调用点都在按 `entry.id` 作键的 Lazy 项里，同一槽位内不会换条目）；若哪天同一槽位内换条目，
- * 位图状态与 effect 都不会重置（这个缺口改动前就有）。
+ * 位图状态与 effect 都不会重置（这是已知缺口）。
  * 查询键那一侧为什么知道是哪一条：见 [coverCacheKey]——它给的两个键串里都含**条目 id**（[CoverDecode.key] 的第一个实参）。
  * **不含** [CoverPlan.sizing] 的原始 dp 宽与 [CoverPlan.density]：同一解码桶内窗口/内容宽变化
  * （多窗口、折叠、inset 变动）时桶不变 ⇒ 位图不重置、不闪一帧骨架。
@@ -157,7 +157,7 @@ private suspend fun loadCoverOnce(
     cachedCoverBitmap(images, route)?.let { return RetryOutcome.Loaded(it) }
     val tried = withContext(Dispatchers.IO) {
         // 滚动量测：IO 段起点是「取字节」段的起点（位图缓存查询与协程派发归 `waitMs`），
-        // 位图就绪就是整段终点——区间与改动前相同，但该区间现在含取字节闸的等牌时间，
+        // 位图就绪就是整段终点——该区间含取字节闸的等牌时间，
         // 因此与闸前的样本（基线 317ms 那一批）不能逐字比。
         val ioStartNanos = if (measure) System.nanoTime() else 0L
         val threadName = if (measure) Thread.currentThread().name else ""

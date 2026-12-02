@@ -75,8 +75,8 @@ enum class VolumeKeyEvent {
  * 音量键一发 KeyEvent → 处置（**长按 = 连续跳页**）。
  *
  * 判据只有 `eventAction`：安卓长按会**连发同一个 DOWN**（`repeatCount` 递增后继续送来），也就是
- * 单击（`repeatCount == 0`）与连发（`> 0`）走同一条路——每一发都跳一页。旧实现在调用方按
- * `repeatCount > 0` 把连发吞掉，本判定里没有这个分支。
+ * 单击（`repeatCount == 0`）与连发（`> 0`）走同一条路——每一发都跳一页。本判定里没有「按
+ * `repeatCount > 0` 吞掉连发」的分支。
  *
  * `repeatCount` 仍是入参（而不是在调用方丢掉）：它不影响结论，但把发数带进来才能让「连发也跳页」
  * 这条口径被单测逐格钉住（见 `DisplayModesTest`），也使调用点不必自己判发数。

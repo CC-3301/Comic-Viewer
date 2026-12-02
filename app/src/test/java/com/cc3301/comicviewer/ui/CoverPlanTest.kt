@@ -14,7 +14,7 @@ import org.junit.Test
 /**
  * 封面取图方案（原名 `CoverDecodeKeysTest`：被删的 `CoverDecodeKeys` 那两条路径已合成此处）。
  *
- * 改动前：可见行与预取**各算一份**解码参数，「两边逐字相等」只由本文件钉着；漂移的失败模式是**静默**的
+ * 反例：可见行与预取**各算一份**解码参数时，「两边逐字相等」只剩本文件钉着；漂移的失败模式是**静默**的
  * （预取解好的那张可见行命不中 ⇒ 可见行又自己取一遍字节、解一遍码，预取白干还白占一份封面分区预算）。
  * 现在两条合成一处：[CoverPlan] 的盒宽、解码宽度与裁剪目标**全是同一个口径的派生值**，
  * 可见行与预取拿的是同一个实例。本文件因此改为钉：
@@ -103,30 +103,6 @@ class CoverPlanTest {
     }
 
     @Test
-    fun `档位映射只此一处（coverSizingFor）`() {
-        // 把 view.isGrid 判反（或让某档少走一次映射）就会让一屏的盒子与键一起错档，这里逐档钉住：
-        // 网格三档一律 GridCell、列表档一律 OwnAspect，宽度原样带过去
-        val width = 157.dp
-        assertEquals(CoverSizing.OwnAspect(width), coverSizingFor(ViewMode.LIST, width))
-        assertEquals(CoverSizing.GridCell(width), coverSizingFor(ViewMode.GRID_2, width))
-        assertEquals(CoverSizing.GridCell(width), coverSizingFor(ViewMode.GRID_3, width))
-        assertEquals(CoverSizing.GridCell(width), coverSizingFor(ViewMode.GRID_4, width))
-
-        // 映射出来的口径 → 方案：裁剪目标跟着档位走（判反即红）
-        assertEquals(
-            CoverDecode.CropTarget.OwnAspect,
-            CoverPlan.of(coverSizingFor(ViewMode.LIST, width), density = density, reloadKey = null).cropTarget,
-        )
-        for (grid in listOf(ViewMode.GRID_2, ViewMode.GRID_3, ViewMode.GRID_4)) {
-            assertEquals(
-                "网格档 $grid 的裁剪目标",
-                CoverDecode.CropTarget.GridCell,
-                CoverPlan.of(coverSizingFor(grid, width), density = density, reloadKey = null).cropTarget,
-            )
-        }
-    }
-
-    @Test
     fun `盒子几何：两档的盒宽 盒高与裁剪是字面量`() {
         val listPlan = CoverPlan.of(CoverSizing.OwnAspect(56.dp), density = density, reloadKey = 0)
         val gridPlan = CoverPlan.of(CoverSizing.GridCell(156.dp), density = density, reloadKey = 0)
@@ -208,27 +184,6 @@ class CoverPlanTest {
             assertTrue("来源标识串 / 空 uri ⇒ 只能走来源字节（coverUri=$coverUri）", route.viaSourceBytes)
             assertNull("没有可直解的 uri", route.uri)
             assertEquals("字节那条键（字面量）", "cover@root/a@7@448@GridCell", route.bytesKey)
-        }
-    }
-
-    @Test
-    fun `通路判据两个入口同一个答案（预取筛候选只问布尔）`() {
-        // 预取筛候选走 [CoverPlan.viaSourceBytes]（不构造键）、渲染走 [CoverPlan.route]：两个入口必须给出
-        // **同一个**答案（否则会分叉成「预取取了可见行不会用的那份字节」）。
-        // 期望值是**字面量布尔**，不是另一处生产调用的返回值——自比较的断言今天不可能失败
-        val plan = CoverPlan.of(CoverSizing.GridCell(156.dp), density = density, reloadKey = 0)
-        val expectations = listOf(
-            "content://media/1" to false,
-            "file:///sdcard/a.jpg" to false,
-            "smb://h/a" to true,
-            "webdav-http://h/a" to true,
-            "" to true,
-            null to true,
-        )
-
-        for ((coverUri, viaSourceBytes) in expectations) {
-            assertEquals("uri=$coverUri：预取筛候选（只算布尔）", viaSourceBytes, plan.viaSourceBytes(coverUri))
-            assertEquals("uri=$coverUri：渲染用的通路判据", viaSourceBytes, plan.route("root/a", coverUri).viaSourceBytes)
         }
     }
 

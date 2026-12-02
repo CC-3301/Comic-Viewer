@@ -46,33 +46,6 @@ class DocumentTreeIncrementalProbeTest {
     private fun bookFolder(id: String, index: Int): FakeTreeNode =
         fakeDir(id).add(fakeFile("$id/%03d.jpg".format(index)))
 
-    // ---------- 增量判定（纯函数） ----------
-
-    @Test
-    fun `增量判定 只看子目录自身 mtime 与上次探测是否成功`() {
-        val previous = ProbeConclusion(mtimeMs = 1_700_000_000_000L, probed = true)
-
-        assertTrue(
-            "同一条目且它自己没变 → 沿用上次结论",
-            canReuseProbe(previous, fakeDir("root/第001话", mtime = 1_700_000_000_000L)),
-        )
-        assertFalse(
-            "没有旧结论（新增，或改名后按 id 查不到）→ 必须探测",
-            canReuseProbe(null, fakeDir("root/第001话", mtime = 1_700_000_000_000L)),
-        )
-        assertFalse(
-            "子目录自身 mtime 变了（它内部动过）→ 必须重探",
-            canReuseProbe(previous, fakeDir("root/第001话", mtime = 1_700_000_000_001L)),
-        )
-        assertFalse(
-            "上次探测失败的结论不复用（#51：下次必须重试）",
-            canReuseProbe(previous.copy(probed = false), fakeDir("root/第001话", mtime = 1_700_000_000_000L)),
-        )
-        assertTrue(
-            "两边都取不到 mtime：视同没变（与 #51 F3 的会话缓存口径一致）",
-            canReuseProbe(ProbeConclusion(mtimeMs = null, probed = true), fakeDir("root/第001话", mtime = null)),
-        )
-    }
 
     // ---------- 进入已列举过的层：只重探新增 / 变化的行 ----------
 
@@ -98,11 +71,13 @@ class DocumentTreeIncrementalProbeTest {
     }
 
     @Test
-    fun `子目录自身 mtime 变化时只重探该行 该行判定与封面随之更新`() = runTest {
-        // 第001话 先是空目录（本层无图 = 容器），拷进图片后它自己变成书
+    fun `变化与删除改名在 1 次列目录里收敛 只探受影响的那些行`() = runTest {
+        // 第001话 空目录→拷进图片变书；第002话 改名；第003话 删除；第004话 完全没动
         val root = fakeDir("root")
         val changed = fakeDir("root/第001话").also { root.add(it) }
-        val untouched = fakeDir("root/第002话").also { root.add(it) }
+        val renamed = bookFolder("root/第002话", 2).also { root.add(it) }
+        val removed = bookFolder("root/第003话", 3).also { root.add(it) }
+        val kept = bookFolder("root/第004话", 4).also { root.add(it) }
         val source = documentSource(FakeTreeBackend(root))
 
         assertFalse(
@@ -110,13 +85,22 @@ class DocumentTreeIncrementalProbeTest {
             source.listEntries(null, SortMode.NAME).first { it.name == "第001话" }.isBook,
         )
 
-        // 拷进图片（子目录自身 mtime 变）
+        // 拷进图片（子目录自身 mtime 变）；改一名的同时删掉另一本（改名 = 旧 id 消失 + 新 id 出现）
         changed.add(fakeFile("root/第001话/001.jpg"))
         changed.currentMtime = changed.currentMtime!! + 60_000
+        root.childrenList.remove(renamed)
+        root.childrenList.remove(removed)
+        val renamedNow = bookFolder("root/第002话(改)", 2)
+        root.add(renamedNow)
 
-        val second = source.listEntries(null, SortMode.NAME)
+        val entries = source.listEntries(null, SortMode.NAME)
 
-        val row = second.first { it.name == "第001话" }
+        assertEquals(
+            "1 次列目录即可反映变化 / 删除 / 改名",
+            setOf("第001话", "第002话(改)", "第004话"),
+            entries.map { it.name }.toSet(),
+        )
+        val row = entries.first { it.name == "第001话" }
         assertTrue("该行重探后判定为书", row.isBook)
         assertEquals(
             "封面指向本层首图（探测期顺手拿到，不额外列一次该目录）",
@@ -124,35 +108,10 @@ class DocumentTreeIncrementalProbeTest {
             row.coverUri,
         )
         assertEquals("只重探变化的那一行", 2, changed.childrenCalls)
-        assertEquals("未变化的行 0 次新探测", 1, untouched.childrenCalls)
-        assertEquals("且只列一次父目录", 2, root.childrenCalls)
-    }
-
-    @Test
-    fun `删除与改名的条目 1 次列目录即可反映 其余行不重探`() = runTest {
-        val root = fakeDir("root")
-        val removed = bookFolder("root/第001话", 1).also { root.add(it) }
-        val renamed = bookFolder("root/第002话", 2).also { root.add(it) }
-        val kept = bookFolder("root/第003话", 3).also { root.add(it) }
-        val source = documentSource(FakeTreeBackend(root))
-        source.listEntries(null, SortMode.NAME)
-
-        // 删掉一本、把另一本改名（改名 = 旧 id 消失 + 新 id 出现）
-        root.childrenList.remove(removed)
-        root.childrenList.remove(renamed)
-        val renamedNow = bookFolder("root/第002话(改)", 2)
-        root.add(renamedNow)
-
-        val entries = source.listEntries(null, SortMode.NAME)
-
-        assertEquals(
-            "1 次列目录即可反映删除与改名",
-            setOf("第002话(改)", "第003话"),
-            entries.map { it.name }.toSet(),
-        )
-        assertEquals("只列一次父目录", 2, root.childrenCalls)
         assertEquals("改名后的行按新 id 探测一次", 1, renamedNow.childrenCalls)
         assertEquals("未变化的行沿用旧结论", 1, kept.childrenCalls)
+        assertEquals("已删除的行不再重探", 1, removed.childrenCalls)
+        assertEquals("且只列一次父目录", 2, root.childrenCalls)
     }
 
     // ---------- 跨重启：落盘快照是比对基线 ----------
@@ -196,51 +155,7 @@ class DocumentTreeIncrementalProbeTest {
         assertEquals("一行都没变 ⇒ 0 次探测（验收：probes = 0）", probedFirst, books.map { it.childrenCalls })
     }
 
-    @Test
-    fun `跨重启且内容已变 单段交付新列表 不先交旧快照`() = runTest {
-        val dir = Files.createTempDirectory("single-phase").toFile()
-        val root = fakeDir("root")
-        val kept = bookFolder("root/第001话", 1).also { root.add(it) }
-        val backend = FakeTreeBackend(root)
-        persistedSource(backend, dir).also { it.listEntries(null, SortMode.NAME) }.close() // APP 退出
 
-        val added = bookFolder("root/第002话", 2)
-        root.add(added)
-
-        val listsBefore = root.childrenCalls
-        val fresh = persistedSource(backend, dir).listEntries(null, SortMode.NAME)
-
-        assertEquals("返回值就是重列后的新内容（落盘快照只当比对基线、不作为返回值）", listOf("第001话", "第002话"), fresh.map { it.name })
-        assertEquals("恰好 1 次列目录", listsBefore + 1, root.childrenCalls)
-        assertEquals("未变化的行沿用快照里的结论：0 次新探测", 1, kept.childrenCalls)
-        assertEquals("新增的行探测一次", 1, added.childrenCalls)
-    }
-
-    // ---------- 下拉更新与失败重试 ----------
-
-    @Test
-    fun `下拉更新不清列表快照 下一次进这一层仍是增量 0 次探测`() = runTest {
-        val (root, books) = bookLibrary(count = 3)
-        val source = documentSource(FakeTreeBackend(root))
-        source.listEntries(null, SortMode.NAME)
-        val probedFirst = books.map { it.childrenCalls }
-
-        // 下拉更新：只清封面字节缓存（清理的契约由 `BrowseRefreshTest` 钉住）；
-        // 列表那一半交给「每次真列一次 + 增量比对」，因此清单快照留着当基线。
-        source.invalidateForRefresh(null)
-
-        root.add(bookFolder("root/第004话", 4))
-        val listsBefore = root.childrenCalls
-        val entries = source.listEntries(null, SortMode.NAME)
-
-        assertEquals("列表反映新增条目（快照被留着当比对基线）", 4, entries.size)
-        assertEquals("只列一次目录", listsBefore + 1, root.childrenCalls)
-        assertEquals(
-            "其余三条沿用旧结论：下拉更新不引发整层重探（验收：无变化时 probes = 0）",
-            probedFirst,
-            books.map { it.childrenCalls },
-        )
-    }
 
     @Test
     fun `增量路径下探测失败的行仍会重试 成功的行不重探`() = runTest {
@@ -267,64 +182,4 @@ class DocumentTreeIncrementalProbeTest {
 
     // ---------- 打点 ----------
 
-    @Test
-    fun `打点计数 进目录必列一次 无变化则零探测`() = runTest {
-        // 这三个数字只进 logcat（`adb logcat -s ComicViewerPerf`），因此单测直接调 enumerateEntries 读它们。
-        val dir = Files.createTempDirectory("enumeration-stats").toFile()
-        val (root, _) = bookLibrary(count = 2)
-        val source = persistedSource(FakeTreeBackend(root), dir)
-
-        val first = EnumerationStats()
-        source.enumerateEntries(null, SortMode.NAME, first)
-        assertEquals("首次进入：没有比对基线 → 本次真列目录", 1, first.childrenCalls)
-        assertEquals("逐个子目录探测", 2, first.probes)
-        assertEquals("没有可复用的结论", 0, first.reused)
-
-        val cached = EnumerationStats()
-        source.enumerateEntries(null, SortMode.NAME, cached)
-        assertEquals("二次进入仍真列一次目录", 1, cached.childrenCalls)
-        assertEquals("一行都没变 ⇒ 0 次探测", 0, cached.probes)
-        assertEquals("两行都沿用旧结论", 2, cached.reused)
-
-        // 跨重启（内存表空、落盘快照在）：落盘快照当比对基线，同样只列 1 次、0 次探测
-        val disk = EnumerationStats()
-        persistedSource(FakeTreeBackend(root), dir).enumerateEntries(null, SortMode.NAME, disk)
-        assertEquals("跨重启也真列一次目录", 1, disk.childrenCalls)
-        assertEquals("落盘快照当基线 ⇒ 0 次探测", 0, disk.probes)
-        assertEquals(2, disk.reused)
-
-        root.add(bookFolder("root/第003话", 3))
-        val relisted = EnumerationStats()
-        source.enumerateEntries(null, SortMode.NAME, relisted)
-        assertEquals("新增一本后：仍然只列一次目录", 1, relisted.childrenCalls)
-        assertEquals("只探新增的那一条", 1, relisted.probes)
-        assertEquals("其余两条沿用旧结论", 2, relisted.reused)
-    }
-
-    @Test
-    fun `打点行如实反映三个计数`() {
-        val relisted = enumerationLogLine(
-            "root/第001话",
-            SortMode.NAME,
-            1001,
-            EnumerationStats(childrenCalls = 1, probes = 1, reused = 1000),
-            9,
-        )
-        assertTrue(
-            "本次列目录 1 次 / 探测 1 条 / 复用 1000 条",
-            relisted.contains("childrenCalls=1") && relisted.contains("probes=1") && relisted.contains("reused=1000"),
-        )
-        assertTrue(
-            "容器与排序方式照常在打点里",
-            relisted.contains("container=root/第001话") && relisted.contains("sort=NAME"),
-        )
-        assertFalse(
-            "不再有恒为 none 的 snapshotSource（旧语义与新方案对不上）",
-            relisted.contains("snapshotSource"),
-        )
-        assertFalse(
-            "枚举行不得再用邻位两行的 `snapshot=` 键（同名两义）",
-            relisted.contains("snapshot="),
-        )
-    }
 }

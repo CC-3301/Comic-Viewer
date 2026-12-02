@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
  * 封面位图的**组合期命中**：位图已在内存里时，[CoverThumb] 的位图状态**初值**就是那一张，
  * 于是首帧有图、骨架只在真没缓存时出现。
  *
- * 改动前的判别缺陷（设备日志：退出阅读器返回浏览页时 `coverSource` 有计数、`browseCoverLoad=0` ⇒ 封面
+ * 判别的缺陷形状（设备日志：退出阅读器返回浏览页时 `coverSource` 有计数、`browseCoverLoad=0` ⇒ 封面
  * 全是内存命中，屏幕上却是整屏骨架再淡入）：初值恒为 `null`，命中查询写在 `LaunchedEffect` 里 ⇒ 头一帧
  * 必然是骨架；走 uri 那条更晚——缓存查询还在 `decodeCoverUri` **内部**，要等协程派发到 IO 才发生。
  *

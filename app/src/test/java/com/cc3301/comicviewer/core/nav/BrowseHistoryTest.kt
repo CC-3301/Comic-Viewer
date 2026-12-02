@@ -14,13 +14,20 @@ class BrowseHistoryTest {
     private val c = BrowseLocation(connId = 2, containerId = "dir-c")
 
     @Test
-    fun `初始无历史`() {
+    fun `初始无历史 清空后同样为空`() {
         val history = BrowseHistory()
         assertNull(history.current)
         assertFalse(history.canGoBack)
         assertFalse(history.canGoForward)
         assertNull(history.goBack())
         assertNull(history.goForward())
+
+        history.record(a)
+        history.record(b)
+        history.clear()
+        assertNull(history.current)
+        assertFalse(history.canGoBack)
+        assertFalse(history.canGoForward)
     }
 
     @Test
@@ -50,7 +57,7 @@ class BrowseHistoryTest {
     }
 
     @Test
-    fun `返回手势到达最早位置即停`() {
+    fun `返回手势到达最早位置即停 前进可逐层回到最新`() {
         val history = BrowseHistory()
         history.record(a)
         history.record(b)
@@ -60,6 +67,10 @@ class BrowseHistoryTest {
         assertNull(history.goBack())          // 已到最早
         assertEquals(a, history.current)
         assertTrue(history.canGoForward)
+
+        assertEquals(b, history.goForward())
+        assertEquals(c, history.goForward())
+        assertFalse(history.canGoForward)
     }
 
     @Test
@@ -84,22 +95,6 @@ class BrowseHistoryTest {
         history.record(BrowseLocation(connId = 1, containerId = null))
         assertFalse(history.canGoBack)
         assertEquals(a, history.current)
-    }
-
-    @Test
-    fun `前进后再后退回到原路径`() {
-        val history = BrowseHistory()
-        history.record(a)
-        history.record(b)
-        history.record(c)
-
-        assertEquals(b, history.goBack())
-        assertEquals(a, history.goBack())
-        assertEquals(b, history.goForward())
-        assertEquals(c, history.goForward())
-        assertFalse(history.canGoForward)
-        assertEquals(b, history.goBack())
-        assertEquals(b, history.current)
     }
 
     @Test
@@ -128,27 +123,4 @@ class BrowseHistoryTest {
         assertEquals(listOf(a, c), history.path())
     }
 
-    @Test
-    fun `位置身份只有连接 + 容器 条目名不参与相等性`() {
-        // 名字是随行负载（只用于标题）——算进相等性会让「路径最后一层 = 本次恢复到的位置」
-        // 与「这层在不在栈里」在「一层带名字、一层没带」时误判（旧数据、刚带回名字的过渡帧都会那样）
-        val unnamed = BrowseLocation(connId = 1, containerId = "dir-b")
-        val named = BrowseLocation(connId = 1, containerId = "dir-b", containerName = "第3话")
-
-        assertEquals(named, unnamed)
-        assertEquals(named.hashCode(), unnamed.hashCode())
-        assertFalse(named == BrowseLocation(connId = 2, containerId = "dir-b", containerName = "第3话"))
-        assertFalse(named == BrowseLocation(connId = 1, containerId = "dir-c", containerName = "第3话"))
-    }
-
-    @Test
-    fun `清空历史`() {
-        val history = BrowseHistory()
-        history.record(a)
-        history.record(b)
-        history.clear()
-        assertNull(history.current)
-        assertFalse(history.canGoBack)
-        assertFalse(history.canGoForward)
-    }
 }

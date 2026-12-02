@@ -83,7 +83,7 @@ import kotlinx.coroutines.flow.collect
  *   （不再是 43.8%）；滑条行 **28dp**、面板底部内边距 **18dp 且不消费底部 inset**
  *   ⇒ 两段各 36dp（一屏张数：405dp 宽机 2.58 张 / 363dp 宽机 2.52 张）。
  * - **其余视口**（平板竖屏/横屏、480–700dp 高横屏、矮视口）：取
- *   `max(80dp, 基础面板 − 一行标题后的余量)`，与改动前**逐像素相同**——平板竖屏 253.8dp、平板横屏 151.4dp、
+ *   `max(80dp, 基础面板 − 一行标题后的余量)`，平板竖屏 253.8dp、平板横屏 151.4dp、
  *   600dp 高横屏 84.2dp、480dp 高横屏与矮视口 80dp；一行标题时面板回到基础占比（平板竖屏/横屏 40%、
  *   矮视口 360dp 69.3%），滑条行仍 48dp、面板仍消费底部 inset。
  * 标题变 2/3 行只把面板往上长（预览条不变）。
@@ -172,7 +172,7 @@ fun ReaderMenu(
         val geometry = ReaderMenuLayout.tierGeometry(maxWidth.value, maxHeight.value, panelBottomInsetDp)
         // 面板整块消费这一份 inset（**四行一致**，标题也吃横向 inset，
         // 与 `docs/SPEC.md` 故事 28「贴底浮层显式消费挖孔 inset」同口径；设备上是否居中由目视判）
-        // **手机竖屏档只剩左/右**，其余档仍是左/右/下（改动前口径）
+        // **手机竖屏档只剩左/右**，其余档仍是左/右/下
         val panelInsets = readerPanelInsets(geometry.consumesBottomInset)
         // 内容区宽度（生产唯一出处）：屏宽 − 两侧内边距 − 左右 inset。预览区宽度与超宽页收口都读它，
         // 否则侧边 inset 非 0 时会按大一圈的宽度收口
@@ -208,7 +208,7 @@ fun ReaderMenu(
                 // 上侧内边距为 0：面板顶边 → 标题行顶的留白由标题自己带
                 // 面板底部内边距由纯函数**按档**算：手机竖屏 = 滑条行半高 + 行距 = 18dp
                 // （不扣 inset）⇒ 两段各 36dp；其余档 = 滑条行半高 24 + 行距 − 实际 inset（下限 4dp）⇒ 回到
-                // 改动前的「两段相等」（46dp）。代价（只影响手机竖屏档）：底行连同其
+                // 「两段相等」（46dp）。代价（只影响手机竖屏档）：底行连同其
                 // 48dp 命中带的下缘落进底部 inset 区
                 .padding(
                     start = PANEL_HORIZONTAL_PADDING,
@@ -243,7 +243,7 @@ fun ReaderMenu(
 
             // 跳页滑动条独占一行、在预览条下方：不遮挡任何缩略图、整宽可点。
             // 行高按档取：手机竖屏 28dp（可拖区随之变小是取舍）、
-            // 其余视口 48dp（改动前口径，逐像素不变）。自绘轨道（2dp 线 + 8dp 圆球）后这一行的高度
+            // 其余视口 48dp。自绘轨道（2dp 线 + 8dp 圆球）后这一行的高度
             // 不受任何控件最小高牵制（已删掉 Material3 的 Slider）
             SeekSlider(
                 seekState = seekState,
@@ -254,7 +254,7 @@ fun ReaderMenu(
 
             // 页码与上/下一本同一行，**三等分三列**：
             // 上一本 / 页数 / 下一本各占一份、内容在列里居中。横向 inset 由面板整块消费（四行一致）；
-            // 底部 inset：手机竖屏档面板已不消费 ⇒ 本行不追加；其余档保留改动前的追加
+            // 底部 inset：手机竖屏档面板已不消费 ⇒ 本行不追加；其余档照旧追加
             // （`windowInsetsPadding(panelInsets)`，逐像素不变）
             ReaderMenuFooter(
                 displayPage = displayPage,
@@ -314,7 +314,7 @@ internal fun readerOverlayInsets(): WindowInsets {
 
 /**
  * 阅读菜单面板要避开的系统区域（从 [readerOverlayInsets] 里收窄；**按档**取值）：
- * **手机竖屏档只取左/右**，**其余档取左/右/下三边**（改动前口径，逐像素不变）。
+ * **手机竖屏档只取左/右**，**其余档取左/右/下三边**。
  * 取哪一支由 [consumesBottomInset] 决定（= [ReaderMenuTierGeometry.consumesBottomInset]）：面板消费底部
  * inset 的档才追加下边。
  *
@@ -331,7 +331,7 @@ internal fun readerOverlayInsets(): WindowInsets {
 @Composable
 internal fun readerPanelInsets(consumesBottomInset: Boolean): WindowInsets =
     if (consumesBottomInset) {
-        // 消费底部 inset 的档（「逐像素不变」的改动前口径）：左/右/下三边
+        // 消费底部 inset 的档：左/右/下三边
         readerOverlayInsets().only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
     } else {
         // 不消费底部 inset 的档（手机竖屏）：只剩左/右 —— 面板底边贴屏幕下缘，底部只留 panelBottomPaddingDp

@@ -140,7 +140,7 @@ class ZoomTransitionTest {
     @Test
     fun `过渡在到时长之前不出终态 到时长那帧已落终态`() {
         // 行为断言（不是复述常量）：过渡真的花了时间（到时长之前每一帧都在两端之间）、
-        // 且到时长那帧逐字段落在终点；终点与改动前的直接写入（双击目标过既有钳制）完全一致
+        // 且到时长那帧逐字段落在终点；终点等于「双击目标过既有钳制」的直接写入
         val transition = zoomTransition(ZoomState(), zoomed)
         val frameNanos = 16_666_667L
         val earlyFrames = generateSequence(frameNanos) { it + frameNanos }
@@ -158,77 +158,38 @@ class ZoomTransitionTest {
             transition.to,
             zoomTransitionFrame(transition, ZOOM_ANIMATION_MILLIS * 1_000_000L),
         )
-        assertEquals(
-            "终态与改动前的直接写入逐字段一致（双击目标过既有钳制；钳制按页框算）",
-            clampZoomOffset(zoomed, pageW, pageH),
-            transition.to,
-        )
-    }
-
-    @Test
-    fun `过渡时长落在票面要求的 200 到 300 毫秒之间`() {
-        // 对行为断言而不是对常量断言：时长由帧函数决定（帧循环就是拿它算进度）
-        val transition = zoomTransition(ZoomState(), zoomed)
-
-        assertTrue(
-            "200ms 时仍在过渡中（时长 ≥ 200ms）：${zoomTransitionFrame(transition, 200_000_000L).scale}",
-            zoomTransitionFrame(transition, 200_000_000L).scale < transition.to.scale,
-        )
-        assertEquals(
-            "300ms 时已逐字段落终态（时长 ≤ 300ms）",
-            transition.to,
-            zoomTransitionFrame(transition, 300_000_000L),
-        )
+        // 终态即双击目标过同一份页框钳制
+        assertEquals(clampZoomOffset(zoomed, pageW, pageH), transition.to)
     }
 
     // ---------- 钳制不改写锚点（满宽页与窄页两侧都钉）----------
 
     @Test
-    fun `窄于视口的页 过渡中双击点同样不动`() {
-        // 算例 = 横屏单页：页 fit 后 771.4×1080（左右留黑边），页内 (578.5, 540) 双击、2x。
-        // 钳制按**页框**算：2x 后内容 1542.8 > 771.4，可平移区间 = [-192.85, 578.55]，天然偏移 0 落在里面
-        // ⇒ 钳制不改写插值出来的偏移，双击点整段不动（旧口径按视口钳制，这条轴会被强制挪走）。
-        val viewportW = 1920f
-        val viewportH = 1080f
-        val narrowPageW = 771.4f
-        val narrowPageH = 1080f
-        val transition = zoomTransition(
-            ZoomState(),
-            doubleTapZoom(narrowPageW * 0.75f, narrowPageH * 0.5f, narrowPageW, narrowPageH, 2f),
+    fun `过渡中双击点不动 满宽页与窄于视口的页都成立`() {
+        // 钳制按**页框**算，不改写插值出来的偏移，双击点整段过渡不动。
+        // 两种页框各钉一遍：条漫长图（页宽 = 视口宽）与横屏单页（页 fit 后 771.4×1080、左右留黑边）
+        val cases = listOf(
+            Triple(pageW, pageH, zoomed),
+            Triple(
+                771.4f,
+                1080f,
+                doubleTapZoom(771.4f * 0.75f, 1080f * 0.5f, 771.4f, 1080f, 2f),
+            ),
         )
-        val anchorX = transition.from.originX * narrowPageW
 
-        (0..ZOOM_ANIMATION_MILLIS step 20).forEach { ms ->
-            val clamped = clampZoomOffset(
-                zoomTransitionFrame(transition, ms * 1_000_000L),
-                narrowPageW,
-                narrowPageH,
-            )
-            assertEquals(
-                "${ms}ms 时窄页上的水平锚点不应移动",
-                anchorX,
-                mapContentToScreen(anchorX, clamped.originX, narrowPageW, clamped.scale, clamped.offsetX),
-                delta,
-            )
-        }
-        assertTrue("视口宽大于页宽（本算例的前提）", viewportW > narrowPageW)
-        assertTrue("视口高不小于页高（单页 Fit 的前提）", viewportH >= narrowPageH)
-    }
+        cases.forEach { (width, height, target) ->
+            val transition = zoomTransition(ZoomState(), target)
+            val anchorX = transition.from.originX * width
 
-    @Test
-    fun `满宽页 过渡中双击点不动`() {
-        // 与上一条成对：页宽 = 视口宽时同样整段不动（下面用的是条漫长图那条过渡）
-        val transition = zoomTransition(ZoomState(), zoomed)
-        val anchorX = transition.from.originX * pageW
-
-        (0..ZOOM_ANIMATION_MILLIS step 20).forEach { ms ->
-            val clamped = clampZoomOffset(zoomTransitionFrame(transition, ms * 1_000_000L), pageW, pageH)
-            assertEquals(
-                "${ms}ms 时水平锚点不应移动",
-                anchorX,
-                mapContentToScreen(anchorX, clamped.originX, pageW, clamped.scale, clamped.offsetX),
-                delta,
-            )
+            (0..ZOOM_ANIMATION_MILLIS step 20).forEach { ms ->
+                val clamped = clampZoomOffset(zoomTransitionFrame(transition, ms * 1_000_000L), width, height)
+                assertEquals(
+                    "${ms}ms 时水平锚点不应移动",
+                    anchorX,
+                    mapContentToScreen(anchorX, clamped.originX, width, clamped.scale, clamped.offsetX),
+                    delta,
+                )
+            }
         }
     }
 

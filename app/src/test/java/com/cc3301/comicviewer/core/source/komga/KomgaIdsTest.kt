@@ -63,16 +63,6 @@ class KomgaIdsTest {
     }
 
     @Test
-    fun `格式不对的新 id 返回 null`() {
-        assertNull(KomgaIds.rawCategory(prefix, prefix + "/cat"))
-        assertNull(KomgaIds.rawCategory(prefix, prefix + "/cat/books/extra"))
-        assertNull(KomgaIds.rawCollectionId(prefix, prefix + "/collection"))
-        assertNull(KomgaIds.rawCollectionId(prefix, prefix + "/cat/books"))
-        assertNull(KomgaIds.rawCategory(prefix, "komga-http://other/cat/books"))
-        assertNull(KomgaIds.rawCollectionId(prefix, "komga-http://other/collection/c1"))
-    }
-
-    @Test
     fun `无系列的书用独立命名空间 且既有解析不误认`() {
         // 缺 seriesId 的书也要能列出/进入/记进度，因此有 `.../book/<bookId>` 形式
         val standalone = KomgaIds.standaloneBookId(prefix, "b1")

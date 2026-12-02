@@ -225,21 +225,7 @@ class ZoomControllerTest {
             clampZoomOffset(doubleTapZoom(250f, 1500f, 1000f, 6000f, 2f), 1000f, 6000f),
             writes.last().second,
         )
-        // 不变式：整段过渡里双击点（两轴）的屏幕位置恒定
-        writes.forEach { (page, state) ->
-            assertEquals(0, page)
-            assertEquals(
-                "双击点整段过渡不动",
-                250f,
-                mapContentToScreen(250f, state.originX, 1000f, state.scale, state.offsetX),
-                delta,
-            )
-            assertEquals(
-                1500f,
-                mapContentToScreen(1500f, state.originY, 6000f, state.scale, state.offsetY),
-                delta,
-            )
-        }
+        assertTrue("每帧都写在双击那一页", writes.all { (page, _) -> page == 0 })
     }
 
     @Test

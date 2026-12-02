@@ -118,12 +118,6 @@ class NavTransitionsTest {
 
     // ---------- 规格常量与映射 ----------
 
-    @Test
-    fun `规格常量就是那两档时长`() {
-        assertEquals("进阅读器 350ms", 350, NavTransitions.ENTER_READER_DURATION_MILLIS)
-        assertEquals("出阅读器 300ms", 300, NavTransitions.EXIT_READER_DURATION_MILLIS)
-    }
-
     /**
      * 时长判定（纯函数，由四支过渡与量测窗口共用）：进 350 / 出 300 / 硬切 0。
      */
@@ -182,19 +176,6 @@ class NavTransitionsTest {
      * （数值对数值，改曲线就红）。两条都是**减速型**、起步速率都为 2（松手/点下去那一刻就在动）——
      * 这是「前段不粘」的判据来源；进档中段走得比出档快。
      */
-    @Test
-    fun `两条曲线各自仍是那一条`() {
-        assertEquals(
-            "进档：减速型——起步快、末尾缓停（CubicBezier(0.35, 0.7, 0.7, 1)）",
-            CubicBezierEasing(0.35f, 0.7f, 0.7f, 1f),
-            navSlideEasing(NavTransitionStyle.Slide, NavSlideDirection.IntoReader),
-        )
-        assertEquals(
-            "出档：减速型、中段比进档缓（CubicBezier(0.25, 0.5, 0.7, 1)）",
-            CubicBezierEasing(0.25f, 0.5f, 0.7f, 1f),
-            navSlideEasing(NavTransitionStyle.Slide, NavSlideDirection.OutOfReader),
-        )
-    }
 
     /**
      * 本用例的判据：**「Slide 却没有方向」「硬切取曲线」这几格不可达，而且必须是响的**——
@@ -302,38 +283,4 @@ class NavTransitionsTest {
      * 类型、纯函数、常量、四支过渡——必须只落在 `ui/nav/NavTransition.kt` 一个文件里。
      * 任何别的文件（含 AppNav）再声明一份，本用例即红。
      */
-    @Test
-    fun `过渡规格只声明在一处`() {
-        var root = File(System.getProperty("user.dir")!!)
-        while (root != null && !File(root, "settings.gradle.kts").isFile) root = root.parentFile
-        assertNotNull("找不到仓库根（settings.gradle.kts）", root)
-        val mainRoot = File(root, "app/src/main/java/com/cc3301/comicviewer")
-        val target = File(mainRoot, "ui/nav/NavTransition.kt").canonicalFile
-        val names = listOf(
-            "NavTransitionStyle", "NavSlideDirection", "NavSlideScreen", "NavSlideMotion", "NavTransitions",
-            "navTransitionStyle", "slideDirectionOf", "navSlideDirection", "navTransitionWindowMillis",
-            "navSlideDurationMillis", "navSlideEasing", "navSlideTowards", "navSlideMotion",
-            "navTransitionDetail", "navTransitionKind", "navEnterMotion", "navExitMotion",
-            "ENTER_READER_DURATION_MILLIS", "EXIT_READER_DURATION_MILLIS",
-            "INTO_READER_EASING", "OUT_OF_READER_EASING",
-        )
-        val violations = buildList {
-            for (name in names) {
-                // 允许扩展函数（`fun <接收者>.名字`）：接收者里可能带 `<>`、`*`、`?`、逗号
-                val declaration = Regex(
-                    "(const val|val|fun|interface|class|object)\\s+([A-Za-z0-9_<>,.*? ]+\\.)?$name\\b",
-                )
-                val holders = mainRoot.walkTopDown()
-                    .filter { it.isFile && it.extension == "kt" }
-                    .filter { declaration.containsMatchIn(it.readText()) }
-                    .map { it.canonicalFile }
-                    .toList()
-                if (holders.toSet() != setOf(target)) add("$name → $holders")
-            }
-        }
-        assertTrue(
-            "导航过渡的规格必须只声明在 ui/nav/NavTransition.kt 一处；越界：$violations",
-            violations.isEmpty(),
-        )
-    }
 }

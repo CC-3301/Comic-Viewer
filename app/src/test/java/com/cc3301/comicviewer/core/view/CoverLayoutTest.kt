@@ -17,6 +17,10 @@ class CoverLayoutTest {
 
     @Test
     fun `竖版封面按自身比例算出高度`() {
+        // 位图宽高换算：aspectOf 就是 w/h，尺寸不可用时返回 null（没有比例可算）
+        assertEquals(1.5f, CoverLayout.aspectOf(200, 300)!!, 0.0001f)
+        assertNull("尺寸不可用时没有比例", CoverLayout.aspectOf(0, 300))
+        assertNull(CoverLayout.aspectOf(200, 0))
         // 2:3 封面（高宽比 1.5）：宽 100 → 高 150
         assertEquals(1.5f, CoverLayout.displayAspect(1.5f), 0.0001f)
         assertEquals(150f, CoverLayout.displayHeight(100f, 1.5f), 0.0001f)
@@ -39,14 +43,6 @@ class CoverLayoutTest {
     }
 
     // ---------- 边界与异常值 ----------
-
-    @Test
-    fun `区间边界值本身不裁剪`() {
-        assertEquals(CoverLayout.MIN_ASPECT, CoverLayout.displayAspect(CoverLayout.MIN_ASPECT), 0.0001f)
-        assertEquals(CoverLayout.MAX_ASPECT, CoverLayout.displayAspect(CoverLayout.MAX_ASPECT), 0.0001f)
-        assertFalse(CoverLayout.needsCrop(CoverLayout.MIN_ASPECT))
-        assertFalse(CoverLayout.needsCrop(CoverLayout.MAX_ASPECT))
-    }
 
     @Test
     fun `超长条漫页夹到上限并裁剪`() {
@@ -85,6 +81,10 @@ class CoverLayoutTest {
 
     @Test
     fun `网格档任何封面比例都得到同一个格高`() {
+        // 可用高度比格高更大时同样不收缩
+        val roomy = CoverLayout.boxForGridCell(165f, 1.5f, 1000f)
+        assertEquals(165f, roomy.width, 0.0001f)
+        assertEquals(220f, roomy.height, 0.0001f)
         // 超长条漫页、超宽跨页、常见竖版/横版、比例未知——格高一律相同，因此同一屏行行对齐
         val ratios = listOf(5f, 1.6f, 1.5f, 1f, 0.75f, 0.2f, null)
         ratios.forEach { ratio ->
@@ -116,23 +116,6 @@ class CoverLayoutTest {
         assertTrue("收缩后封面必须窄于格宽（两侧留白）", box.width < 400f)
         // 等比缩小 ⇒ 盒子的高宽比仍是固定格比例（不得拉伸成别的比例）
         assertEquals("盒子高宽比不得变", CoverLayout.GRID_CELL_ASPECT, box.height / box.width, 0.0001f)
-    }
-
-    @Test
-    fun `网格档未触发收缩时与改动前逐像素一致`() {
-        // 竖屏与 3/4 格的可用高度都大于格高 ⇒ 盒子（宽、高、裁剪判定）与改动前完全相同
-        val ratios = listOf(5f, 1.6f, 1.5f, 1f, 0.75f, 0.2f, null)
-        ratios.forEach { ratio ->
-            val before = CoverLayout.boxForGridCell(165f, ratio)
-            val after = CoverLayout.boxForGridCell(165f, ratio, CoverLayout.gridCellHeight(165f))
-            assertEquals("比例 $ratio 的封面宽不得变", before.width, after.width, 0.0001f)
-            assertEquals("比例 $ratio 的封面高不得变", before.height, after.height, 0.0001f)
-            assertEquals("比例 $ratio 的裁剪判定不得变", before.crop, after.crop)
-        }
-        // 可用高度比格高更大时同样不收缩
-        val roomy = CoverLayout.boxForGridCell(165f, 1.5f, 1000f)
-        assertEquals(165f, roomy.width, 0.0001f)
-        assertEquals(220f, roomy.height, 0.0001f)
     }
 
     @Test
@@ -172,13 +155,6 @@ class CoverLayoutTest {
     }
 
     // ---------- 位图尺寸 → 比例 ----------
-
-    @Test
-    fun `位图宽高换算比例`() {
-        assertEquals(1.5f, CoverLayout.aspectOf(200, 300)!!, 0.0001f)
-        assertNull("尺寸不可用时没有比例", CoverLayout.aspectOf(0, 300))
-        assertNull(CoverLayout.aspectOf(200, 0))
-    }
 
     @Test
     fun `子采样后的位图比例与原图一致`() {

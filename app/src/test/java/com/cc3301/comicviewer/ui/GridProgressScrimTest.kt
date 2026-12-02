@@ -87,29 +87,17 @@ class GridProgressScrimTest {
     }
 
     @Test
-    fun `暗底与条同宽 宽度都等于封面宽`() {
+    fun `暗底与条同宽同高 且压在同一条带上`() {
         val density = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
             .resources.displayMetrics.density
+        val expectedWidthPx = (cellWidth.value * density).roundToInt()
+        val expectedHeightPx = (PROGRESS_BAR_HEIGHT.value * density).roundToInt()
         val m = measure()
-        val expectedPx = (cellWidth.value * density).roundToInt()
-        assertEquals("封面盒宽 = 格宽", expectedPx, m.cell.width)
-        assertEquals("暗底宽 = 封面宽", expectedPx, m.scrim.width)
-        assertEquals("条宽 = 封面宽", expectedPx, m.bar.width)
-    }
-
-    @Test
-    fun `暗底与条同高 高度都是 6dp`() {
-        val density = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-            .resources.displayMetrics.density
-        val expectedPx = (PROGRESS_BAR_HEIGHT.value * density).roundToInt()
-        val m = measure()
-        assertEquals("暗底高 = 条高常量", expectedPx, m.scrim.height)
-        assertEquals("条高 = 常量", expectedPx, m.bar.height)
-    }
-
-    @Test
-    fun `条压在暗底同一条带上 两者底边都是封面底边`() {
-        val m = measure()
+        assertEquals("封面盒宽 = 格宽", expectedWidthPx, m.cell.width)
+        assertEquals("暗底宽 = 封面宽", expectedWidthPx, m.scrim.width)
+        assertEquals("条宽 = 封面宽", expectedWidthPx, m.bar.width)
+        assertEquals("暗底高 = 条高常量", expectedHeightPx, m.scrim.height)
+        assertEquals("条高 = 常量", expectedHeightPx, m.bar.height)
         assertEquals("暗底底边 = 封面盒底边", m.cell.bottom, m.scrim.bottom)
         assertEquals("条底边 = 暗底底边（条画在暗底上面）", m.scrim.bottom, m.bar.bottom)
         assertEquals("左右也同一段", m.scrim.left, m.bar.left)

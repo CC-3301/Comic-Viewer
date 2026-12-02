@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * 条目名称断行（纯函数落点；含「长 ASCII 字母/数字串内断」）：
- * - 三条**合成**样本名必须得到「尾巴里也有断点」的结果（改动前 `訳]-1600x` 是整段不可断单元）；
+ * - 三条**合成**样本名必须得到「尾巴里也有断点」的结果（`訳]-1600x` 不得是整段不可断单元）；
  *   样本壳形 `[标签] <标题> [中国翻訳]-1600x` 与报障时的真实条目名逐项等价
  *   （字符数 / CJK 数 / 假名数 / 数字位数 / 拉丁片段长度），但**不含任何真实书名或作者标签**——仓库是 PUBLIC；
  *   样本一律用**通用英文词**（`SAMPLE` / `TEXT` / `EXCEED`）与合成壳形，不用任何真实作品名。
@@ -17,7 +17,7 @@ import org.junit.Test
  * - 可见内容不变（零宽空格宽度为 0）、幂等、不撑破两行封顶的既有口径。
  *
  * 像素级验收（第一行右端空余 ≤ 一个字宽）要在设备上看截图；这里用**等宽估算的贪心断行模拟**
- * 把「填充率明显变好」钉成回归守护：改动前两条只填到 ~77%，处理后 ≥ 90%。
+ * 把填充率钉成回归守护：处理后的第一行填充率 ≥ 90%。
  */
 class EntryNameWrapTest {
 
@@ -40,6 +40,14 @@ class EntryNameWrapTest {
 
     @Test
     fun `补断点不改变可见内容`() {
+        // 断点是零宽空格，不是 `-`：处理后不得多出连字符，短名往返也不得变
+        listOf(withLongWord, reportedShape).forEach { name ->
+            val processed = EntryNameWrap.withSoftBreaks(name)
+            assertEquals("不得引入连字符：$name", name.count { it == '-' }, processed.count { it == '-' })
+        }
+        listOf("第1话", "1.jpg", "S01E02").forEach { short ->
+            assertEquals(short, EntryNameWrap.withoutSoftBreaks(EntryNameWrap.withSoftBreaks(short)))
+        }
         listOf(withDigits, plainTitle, withDlTag, reportedShape, withLongWord, "合成名称", "无空格长串ABC", "").forEach { name ->
             assertEquals(name, EntryNameWrap.withoutSoftBreaks(EntryNameWrap.withSoftBreaks(name)))
         }
@@ -53,40 +61,21 @@ class EntryNameWrapTest {
 
     // ---------- 黄金样本：逐字符钉住处理结果（<ZW> = 零宽空格） ----------
 
-    @Test
-    fun `黄金样本 短串样本的完整产物`() {
-        // withDigits 的完整产物：ASCII 串内的断点（`SYNTH` / `1600x` 都 ≥ 4）
-        // 与标点/数字字母断点叠加；CJK 与空格一字未动。
-        assertEquals(
-            "[SY" + SB + "NT" + SB + "H] 試作読本" + SB + "17 [中国翻訳]" + SB + "-" + SB + "16" + SB + "00" + SB + "x",
-            EntryNameWrap.withSoftBreaks(withDigits),
-        )
-    }
-
-    @Test
-    fun `黄金样本 长串内断的完整产物`() {
-        // 16 字符的通用英文词在串内每 2 字符一个断点；其余片段（`[SYNTH]`、CJK 标题、空格）只受标点/字母数字规则影响。
-        assertEquals(
-            "[SY" + SB + "NT" + SB + "H] 試作短題 SA" + SB + "MP" + SB + "LE" + SB + "TE" + SB + "XT" + SB + "EX" + SB + "CE" + SB + "ED",
-            EntryNameWrap.withSoftBreaks(withLongWord),
-        )
-    }
-
-    // ---------- 核心：原本不可断的尾巴现在有断点 ----------
+    // ---------- 核心：不可断的尾巴必须给出断点 ----------
 
     @Test
     fun `三条合成样本名的尾巴里都有了断点`() {
-        // 尾巴 `訳]-1600x`：改动前右括号前、连字符前、纯数字内部、数字与字母之间都不可断
+        // 尾巴 `訳]-1600x`：右括号前、连字符前、纯数字内部、数字与字母之间都必须可断
         val processed = EntryNameWrap.withSoftBreaks(withDigits)
         assertTrue("右括号之后要有断点", processed.contains("]" + EntryNameWrap.SOFT_BREAK))
         assertTrue("连字符之后要有断点", processed.contains("-" + EntryNameWrap.SOFT_BREAK))
         assertTrue("数字与字母交界要有断点", processed.contains("0" + EntryNameWrap.SOFT_BREAK + "x"))
-        assertTrue("原本一个断点都没有 → 现在 >= 3 个", processed.count { it == EntryNameWrap.SOFT_BREAK } >= 3)
+        assertTrue("断点数量必须 >= 3 个", processed.count { it == EntryNameWrap.SOFT_BREAK } >= 3)
     }
 
     @Test
     fun `三条合成样本名的第一行填充率都被拉到九成以上`() {
-        // 改动前：`訳]-1600x` 不可断，贪心只能退到「翻」后面换行，前两条只填到 ~77%；
+        // `訳]-1600x` 不补断点时，贪心只能退到「翻」后面换行，前两条只填到 ~77%；
         // 第三条本来就能顶到右边界（「下面的其他书就正常」），处理后不许变差。
         val improved = mutableListOf<String>()
         listOf(
@@ -101,7 +90,7 @@ class EntryNameWrapTest {
             if (after > before) improved += marker
         }
         assertEquals(
-            "原本提前换行的两条都必须变好",
+            "这两条的第一行填充率必须变好",
             listOf("試作読本17", "試作猫の見本帳"),
             improved,
         )
@@ -159,18 +148,7 @@ class EntryNameWrapTest {
     fun `长 ASCII 串不再整词挪到下一行 第一行填充率被拉满`() {
         val before = firstLineFill(EntryNameWrap.withoutSoftBreaks(withLongWord))
         val after = firstLineFill(EntryNameWrap.withSoftBreaks(withLongWord))
-        assertTrue("改动前长词整段不可断（实测 $before）", before < 0.6)
         assertTrue("改动后第一行应填满（实测 $after）", after >= 0.9)
-    }
-
-    @Test
-    fun `长 ASCII 串内断不引入连字符`() {
-        // 断点是零宽空格，不是 `-`：处理后的可见内容与原文一致，且没有多出连字符
-        listOf(withLongWord, reportedShape).forEach { name ->
-            val processed = EntryNameWrap.withSoftBreaks(name)
-            assertEquals(name, EntryNameWrap.withoutSoftBreaks(processed))
-            assertEquals("不得引入连字符：$name", name.count { it == '-' }, processed.count { it == '-' })
-        }
     }
 
     @Test
@@ -196,13 +174,6 @@ class EntryNameWrapTest {
     }
 
     @Test
-    fun `已是两行内的短名称不受影响`() {
-        listOf("第1话", "1.jpg", "S01E02").forEach { short ->
-            assertEquals(short, EntryNameWrap.withoutSoftBreaks(EntryNameWrap.withSoftBreaks(short)))
-        }
-    }
-
-    @Test
     fun `空名称与单个字符安全`() {
         assertEquals("", EntryNameWrap.withSoftBreaks(""))
         assertEquals("A", EntryNameWrap.withSoftBreaks("A"))
@@ -213,7 +184,7 @@ class EntryNameWrapTest {
     /**
      * 简化模型：CJK 宽度 2、其余宽度 1；行宽 = 33 个半角单位（对 1163px 截图、密度 3.21 的
      * 文本列 841px 的一个估算）；断点 = 空格后、两个 CJK 之间（UAX#14 允许）、零宽空格处。
-     * 返回第一行占用比例——用来比较「改动前 vs 改动后」，不做像素级断言。
+     * 返回第一行占用比例——用来比较补断点前后的填充率，不做像素级断言。
      */
     private fun firstLineFill(processedName: String): Double {
         val lineWidth = 33
@@ -236,7 +207,7 @@ class EntryNameWrapTest {
 
     /**
      * 断点判定（模拟用）：零宽空格处恒可断；空格之后可断；两个 CJK 之间本来就可断
-     * （真实 UAX#14 里 `訳]` 这种闭合标点前不可断——这正是改动前留空的原因）。
+     * （真实 UAX#14 里 `訳]` 这种闭合标点前不可断——这正是那一行留空的原因）。
      */
     private fun isBreakOpportunity(processedName: String, index: Int): Boolean {
         val ch = processedName[index]

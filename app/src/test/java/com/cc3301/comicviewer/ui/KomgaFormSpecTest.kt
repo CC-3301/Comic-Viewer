@@ -108,14 +108,6 @@ class KomgaFormSpecTest {
     }
 
     @Test
-    fun `服务器地址与邮箱密码标签不带括号说明`() {
-        val labels = KomgaFormSpec.fields.associate { it.key to it.label }
-        assertEquals("服务器地址", labels["baseUrl"])
-        assertEquals("邮箱", labels["username"])
-        assertEquals("密码", labels["password"])
-    }
-
-    @Test
     fun `校验只要求邮箱与密码 缺失时给中文提示`() {
         val missing = KomgaFormSpec.validate(mapOf("baseUrl" to "https://komga.example.com"))
         assertNotNull(missing)

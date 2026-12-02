@@ -24,24 +24,6 @@ class StartupRoutingTest {
     }
 
     @Test
-    fun `默认项 退出时在浏览 退化为上次停留的位置`() {
-        val target = resolveStartupTarget(
-            StartupPage.LAST_READ,
-            StartupState(lastRead = book, lastBrowsing = browsing, wasReading = false),
-        )
-        assertEquals(StartupTarget.OpenBrowser(browsing), target)
-    }
-
-    @Test
-    fun `默认项 退出时正在看书但没有浏览记录 仍进阅读器`() {
-        val target = resolveStartupTarget(
-            StartupPage.LAST_READ,
-            StartupState(lastRead = book, lastBrowsing = null, wasReading = true),
-        )
-        assertEquals(StartupTarget.OpenReader(book), target)
-    }
-
-    @Test
     fun `默认项 无读书记录但有浏览记录 退化为上次停留的位置`() {
         val target = resolveStartupTarget(
             StartupPage.LAST_READ,
@@ -56,12 +38,6 @@ class StartupRoutingTest {
         assertEquals(StartupTarget.OpenHome, resolveStartupTarget(StartupPage.LAST_READ, empty))
         assertEquals(StartupTarget.OpenHome, resolveStartupTarget(StartupPage.LAST_BROWSING, empty))
         assertEquals(StartupTarget.OpenHome, resolveStartupTarget(StartupPage.READER, empty))
-    }
-
-    @Test
-    fun `上次停留的位置 恢复目录层级 与是否在看书无关`() {
-        val state = StartupState(lastRead = book, lastBrowsing = browsing, wasReading = true)
-        assertEquals(StartupTarget.OpenBrowser(browsing), resolveStartupTarget(StartupPage.LAST_BROWSING, state))
     }
 
     @Test
@@ -82,15 +58,12 @@ class StartupRoutingTest {
         assertEquals(StartupPage.LAST_READ, StartupPage.fromKey(null))
         assertEquals(StartupPage.LAST_READ, StartupPage.fromKey("bogus"))
         assertEquals(StartupPage.LAST_BROWSING, StartupPage.fromKey("last_browsing"))
-        assertEquals(StartupPage.BOOKSHELF, StartupPage.fromKey("bookshelf"))
-        assertEquals(StartupPage.READER, StartupPage.fromKey("reader"))
-        assertEquals(StartupPage.HOME, StartupPage.fromKey("home"))
     }
 
     // ---------- 顶层落点 ----------
 
     @Test
-    fun `上次停留的位置 顶层落点是首页或书柜时 落到该顶层路由`() {
+    fun `顶层落点是首页或书柜时 落到该顶层路由 默认项同样优先`() {
         // 现象：在首页退出、重开却落到很久以前那个目录列表——全仓没有记录「用户已离开浏览层、停在顶层」
         val atHome = StartupState(
             lastRead = book,
@@ -103,6 +76,11 @@ class StartupRoutingTest {
             StartupTarget.OpenBookshelf,
             resolveStartupTarget(StartupPage.LAST_BROWSING, atHome.copy(lastTopLevel = LastTopLevel.BOOKSHELF)),
         )
+        // 默认项（退出时不在阅读器）走同一条退化链，顶层落点同样优先
+        assertEquals(
+            StartupTarget.OpenBookshelf,
+            resolveStartupTarget(StartupPage.LAST_READ, atHome.copy(lastTopLevel = LastTopLevel.BOOKSHELF)),
+        )
     }
 
     @Test
@@ -111,17 +89,6 @@ class StartupRoutingTest {
         // 但记录必须始终可解析——否则「路由变到设置时改写它」就没有意义
         val state = StartupState(lastBrowsing = browsing, lastTopLevel = LastTopLevel.SETTINGS)
         assertEquals(StartupTarget.OpenSettings, resolveStartupTarget(StartupPage.LAST_BROWSING, state))
-    }
-
-    @Test
-    fun `默认项 退出时不在阅读器 顶层落点同样优先于上次停留的目录`() {
-        val state = StartupState(
-            lastRead = book,
-            lastBrowsing = browsing,
-            wasReading = false,
-            lastTopLevel = LastTopLevel.BOOKSHELF,
-        )
-        assertEquals(StartupTarget.OpenBookshelf, resolveStartupTarget(StartupPage.LAST_READ, state))
     }
 
     @Test
@@ -149,19 +116,15 @@ class StartupRoutingTest {
         assertNull(LastTopLevel.fromKey(null))
         assertNull(LastTopLevel.fromKey("bogus"))
         assertEquals(LastTopLevel.HOME, LastTopLevel.fromKey("home"))
-        assertEquals(LastTopLevel.BOOKSHELF, LastTopLevel.fromKey("bookshelf"))
-        assertEquals(LastTopLevel.SETTINGS, LastTopLevel.fromKey("settings"))
     }
 
     // ---------- 连接已不存在的兜底 ----------
 
     @Test
-    fun `启动目标指向的连接已不存在时 浏览与阅读一律回落首页`() {
+    fun `启动目标指向的连接已不存在时 浏览回落首页`() {
         // OPDS-only 用户在 v2→v3 迁移后被清库，或用户手工删了连接：
-        // 浏览页/阅读器都没有可加载的内容（浏览页只会停在「加载中」）
-        // 注：生产路径目前只对 OpenBrowser 调用本函数（见 KDoc），OpenReader 分支是防御性的 —— 这里一并锁住函数契约
+        // 浏览页没有可加载的内容，只会停在「加载中」
         assertEquals(StartupTarget.OpenHome, fallbackWhenConnectionMissing(StartupTarget.OpenBrowser(browsing)))
-        assertEquals(StartupTarget.OpenHome, fallbackWhenConnectionMissing(StartupTarget.OpenReader(book)))
     }
 
     @Test

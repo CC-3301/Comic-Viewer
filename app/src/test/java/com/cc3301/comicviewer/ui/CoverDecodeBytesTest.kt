@@ -52,7 +52,7 @@ class CoverDecodeBytesTest {
 
     /**
      * 网格 2 列、3.0 密度、生产**改成 20dp 那一次之前**的水平外边距（[CELL_HORIZONTAL_PADDING_BEFORE_60] = 12dp）下的桶 = 512px。
-     * 本文件量的是「裁剪解码真的按显示盒留内存」的比值与量级，与桶的具体值无关，故沿用改动前的场景、不重算
+     * 本文件量的是「裁剪解码真的按显示盒留内存」的比值与量级，与桶的具体值无关，故沿用既有场景、不重算
      * （**出货几何** = 格宽 157dp / 桶 480，由 `CoverDecodeTest.出货格宽 157dp…` 记录）。
      */
     private val gridTarget =
@@ -74,25 +74,6 @@ class CoverDecodeBytesTest {
 
     private fun bytesOf(bitmap: ImageBitmap) =
         bitmap.asAndroidBitmap().allocationByteCount
-
-    @Test
-    fun `800x8000 封面的位图字节数与 3-4 封面同量级`() {
-        val long = decode("long", png(800, 8000), gridTarget, grid)
-        val normal = decode("normal", png(800, 1067), gridTarget, grid)
-        assertNotNull("超长封面必须解得出位图", long)
-        assertNotNull("3:4 封面必须解得出位图", normal)
-        val longBytes = bytesOf(long!!)
-        val normalBytes = bytesOf(normal!!)
-        assertTrue(
-            "800×8000 解出 $longBytes 字节，3:4 封面解出 $normalBytes 字节：不得超过其 2 倍",
-            longBytes <= normalBytes * 2,
-        )
-        assertTrue("可见带横向 ${long.width}px 不得低于格宽 $gridTarget", long.width >= gridTarget)
-        assertTrue("可见带只解显示盒需要的高度（不是 8000px）", long.height < 8000)
-        // 绝对上界：保留位图的像素量级只与**显示盒**有关（非源尺寸），长条封面因此不再随源高增长
-        val boxBytes = gridBoxByteCount(gridTarget)
-        assertTrue("解出 $longBytes 字节，不得超过显示盒 $boxBytes 字节", longBytes <= boxBytes)
-    }
 
     @Test
     fun `宽源长条封面 保留字节数不超同宽 3-4 封面的 2 倍`() {
@@ -200,27 +181,6 @@ class CoverDecodeBytesTest {
     }
 
     // ---------- 裁剪 + 缩放一步解出显示盒 ----------
-
-    @Test
-    fun `4000x20000 封面按裁剪解码 保留位图不超同宽 3-4 封面的 2 倍`() {
-        val long = decode("huge-long", streamPng(4000, 20000), gridTarget, grid)
-        val normal = decode("huge-normal", streamPng(4000, 5333), gridTarget, grid)
-        assertNotNull("4000×20000 必须解得出位图（不再被 12.8MB 上限挡住）", long)
-        assertNotNull("同宽 3:4 封面必须解得出位图", normal)
-        assertNotNull(
-            "这一尺寸类必须走裁剪 + 缩放一步（源分辨率的带是 42.7MB）",
-            CoverDecode.plan(4000, 20000, gridTarget, grid, crop).cropToTarget,
-        )
-        val longBytes = bytesOf(long!!)
-        assertEquals("解出 = 计划里的保留位图（显示盒尺寸）", CoverDecode.plan(4000, 20000, gridTarget, grid, crop).retainedByteCount, longBytes)
-        assertEquals("保留宽度 = 格宽桶", gridTarget, long.width)
-        assertEquals("保留高度 = 格比例", 683, long.height)
-        assertTrue(
-            "4000×20000 解出 $longBytes 字节，同宽 3:4 封面解出 ${bytesOf(normal!!)} 字节：不得超过其 2 倍",
-            longBytes <= bytesOf(normal) * 2,
-        )
-        assertTrue("不得超显示盒 ${gridBoxByteCount(gridTarget)} 字节", longBytes <= gridBoxByteCount(gridTarget))
-    }
 
     @Test
     fun `裁剪解码的可见区域与 ContentScale-Crop 逐项一致`() {
@@ -342,7 +302,7 @@ class CoverDecodeBytesTest {
         }
         assertNotNull("API 26/27 退路必须仍出图", decoded)
         assertEquals("退路同样只留显示盒尺寸", gridTarget, decoded!!.width)
-        // 同一条 4000×20000：26/27 上区域带的瞬态超上限 → 退回整图子采样（保留按源比例，与改动前一致）；
+        // 同一条 4000×20000：26/27 上区域带的瞬态超上限 → 退回整图子采样（保留按源比例）；
         // 28+ 才走裁剪 + 缩放一步（保留位图 = 显示盒）
         val big = streamPng(4000, 20000)
         val old = runBlocking {

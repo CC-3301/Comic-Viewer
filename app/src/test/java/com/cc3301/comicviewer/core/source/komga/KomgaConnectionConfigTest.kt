@@ -127,7 +127,7 @@ class KomgaConnectionConfigTest {
         assertTrue("落库文本要带 browsePath 键", rooted.toJson().contains("\"browsePath\""))
         // 存量行没有该键 → 默认 `/`（四入口）
         assertEquals("/", KomgaConnectionConfig.fromJson("""{"baseUrl":"https://komga.example.com"}""")!!.browsePath)
-        // 手改库/旧版本残留的非法值 → 回落 `/`，不让坏值把连接拒之门外
+        // 手改库残留的非法值 → 回落 `/`，不让坏值把连接拒之门外
         assertEquals(
             "/",
             KomgaConnectionConfig.fromJson(

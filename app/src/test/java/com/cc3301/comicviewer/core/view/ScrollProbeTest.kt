@@ -398,11 +398,11 @@ class ScrollProbeTest {
     }
 
     @Test
-    fun `封面加载三段折算 整段与改动前同口径`() {
+    fun `封面加载三段折算 整段的区间口径`() {
         // 上屏需求 → 10ms 后 IO 段真正开始（协程派发/主线程拥塞）→ 250ms 后字节到手 → 67ms 后位图就绪。
-        // 整段必须是「IO 段起点 → 位图就绪」（区间与改动前相同，但该区间含取字节闸的等牌时间，
+        // 整段必须是「IO 段起点 → 位图就绪」（该区间含取字节闸的等牌时间，
         // 因此与闸前的样本（基线的 317ms 那一批）不能逐字比），
-        // 而不是「上屏需求 → 位图就绪」——否则改动前后的数会差出一个等待段、没法对比。
+        // 而不是「上屏需求 → 位图就绪」——否则两段的数会差出一个等待段、没法对比。
         val segments = CoverLoadSegments.of(
             askedNanos = 0L,
             ioStartNanos = 10 * NANOS_PER_MILLI,
@@ -449,7 +449,7 @@ class ScrollProbeTest {
     @Test
     fun `字节到手而解码失败 仍算取数成功 两段都是真值`() {
         // 通路口径只看「字节有没有到手」，**不看解码成没成立**。
-        // 这一行改动前报的就是 route=source + 真实 fetchMs/decodeMs；把它改成 source-miss
+        // 这一行报的是 route=source + 真实 fetchMs/decodeMs；把它改成 source-miss
         // （并把 fetchMs 抬成整段、decodeMs 清 0）就是数值回归，本条用例就是为此存在的。
         val measurement = CoverLoadMeasurement.of(
             askedNanos = 0L,
@@ -494,7 +494,7 @@ class ScrollProbeTest {
 
     @Test
     fun `等字节等到被取消 单独一类 不与来源真失败混成同一个值`() {
-        // 「排队被取消」与「来源真失败」以前共用一个 source-miss：拖滑条时的无效取数与真断链因此分不开。
+        // 「排队被取消」与「来源真失败」必须是两个值：共用一个 source-miss 时，拖滑条时的无效取数与真断链分不开。
         val measurement = CoverLoadMeasurement.cancelled(
             askedNanos = 0L,
             ioStartNanos = 10 * NANOS_PER_MILLI,

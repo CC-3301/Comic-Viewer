@@ -122,7 +122,7 @@ object ReaderMenuLayout {
      * ① 矮视口「预览条不再是 16dp 细缝」⇒ 80dp；
      * ② 480–700dp 高的横屏设备「固定行本身就把预览条压到 0–34dp（480–520dp 下为负）」⇒ 至少 80dp。
      * 取值上只剩「面板仍是 40%」这一半逐像素不变（36dp 行 + 4dp 行距**对所有视口生效**，
-     * 不再有「矮视口以外的视口与改动前逐像素一致」这个说法）：360dp 视口 ⇒ 面板 249.6dp（69.3%）、预览条 80dp；
+     * 不再有「矮视口以外的视口逐像素不变」这个说法）：360dp 视口 ⇒ 面板 249.6dp（69.3%）、预览条 80dp；
      * fontScale 1.4 ⇒ 面板 272.6dp（75.7%）、预览条仍 80dp；平板竖屏/横屏的面板仍是 40%；
      * 480dp 高横屏 235.8dp（49.1%）、600dp 高横屏 240dp（40%）——面板侧的算例表在 [ReaderMenuTierGeometry.panelHeightDp] 的 KDoc 里
      * （预览条侧在 [ReaderMenuTierGeometry.previewStripTargetDp]），本处只列结论、不另立一份表。
@@ -212,7 +212,7 @@ object ReaderMenuLayout {
      *
      * - **手机竖屏档**：面板不消费底部 inset ⇒ 判据里的 inset 项为 0，
      *   `P = 滑条行半高 + 行距 = 14 + 4 = 18dp`。上段 = 14 + 4 + 18 = 36、下段 = 18 + 18 + 0 = 36。
-     * - **其余档**（平板竖屏/横屏、480–700dp 高横屏、矮视口，按「逐像素不变」保留改动前口径）：
+     * - **其余档**（平板竖屏/横屏、480–700dp 高横屏、矮视口，按「逐像素不变」沿用 48dp 行与 inset 口径）：
      *   `P = max(下限, 滑条行半高 + 行距 − 实际底部 inset)`——面板消费底部 inset，解出负值时回
      *   [PANEL_BOTTOM_PADDING_MIN_DP]（宁可两段不等、也不给负内边距）。
      */
@@ -254,7 +254,7 @@ object ReaderMenuLayout {
      *
      * **手机竖屏**（滑条行 28dp）：「两段各 36dp」（上段 = 14 + 4 + 18、下段 = 18 + 18 + 0——
      * 下段第二项为 0 是因为面板不消费底部 inset）；
-     * **其余档**（滑条行 48dp、面板消费 inset）：回到改动前的「两段相等」口径（中心到中心 24 + 4 + 18 = 46dp，
+     * **其余档**（滑条行 48dp、面板消费 inset）：沿用「两段相等」口径（中心到中心 24 + 4 + 18 = 46dp，
      * 下段 = 18 + P + inset 与它相等，P 由 [ReaderMenuTierGeometry.panelBottomPaddingDp] 解出）。
      * 矮视口把行距压到 0（[ReaderMenuTierGeometry.rowGapDp]）。
      */
@@ -281,7 +281,7 @@ object ReaderMenuLayout {
     const val PANEL_FOOTER_HIT_HEIGHT_DP: Float = 48f
 
     /**
-     * 跳页滑动条那一行的高度（dp）——**非手机竖屏档**（改动前口径，48dp = 触摸目标下限）：
+     * 跳页滑动条那一行的高度（dp）——**非手机竖屏档**（48dp = 触摸目标下限）：
      * 平板竖屏/横屏、480–700dp 高横屏、矮视口都取本值，因此这些档的行高逐像素不变。
      * **手机竖屏档**取 [SLIDER_BAND_HEIGHT_PHONE_PORTRAIT_DP]（28dp，取舍）。
      * 生产只经档位几何取值（`ReaderMenu` 从 [ReaderMenuTierGeometry.sliderBandHeightDp] 传行高与 `SeekSlider`
@@ -339,7 +339,7 @@ object ReaderMenuLayout {
     /** 见 [BOOK_STEP_MIN_WIDTH_DP]（48dp 同时是触摸目标下限） */
     const val BOOK_STEP_MIN_HEIGHT_DP: Float = 48f
 
-    /** 预览项之间的间隙（与原实现一致） */
+    /** 预览项之间的横向视觉缝（6dp） */
     const val PREVIEW_GAP_DP: Float = 6f
 
     /**
@@ -379,8 +379,7 @@ object ReaderMenuLayout {
      * 单格宽度（dp）：**格内高 × [PREVIEW_CELL_WIDTH_RATIO]**——常量，与页面比例无关。
      *
      * 格宽是常量，缩略图**铺满图框**（整页可见、不裁），因此
-     * 「一屏几格」只由屏幕宽度决定，而格宽不随解码结果变（旧口径是「宽 = 高 × 该页比例」，
-     * 于是每张图到货都会推动整条重排）。
+     * 「一屏几格」只由屏幕宽度决定，格宽不随解码结果变（「宽 = 高 × 该页比例」会让每张图到货都推动整条重排）。
      */
     fun previewCellWidthDp(bodyHeightDp: Float): Float = bodyHeightDp * PREVIEW_CELL_WIDTH_RATIO
 

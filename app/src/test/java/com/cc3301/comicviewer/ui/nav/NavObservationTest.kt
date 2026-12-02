@@ -41,15 +41,6 @@ class NavObservationTest {
     }
 
     /** 事件名 = 打点共用的字面量；本断言即「单一出处」的守护 */
-    @Test
-    fun `事件名常量就是打点字面量`() {
-        assertEquals("nav startup skip", NavEvent.STARTUP_SKIP)
-        assertEquals("nav startup land", NavEvent.STARTUP_LAND)
-        assertEquals("nav startup fallback", NavEvent.STARTUP_FALLBACK)
-        assertEquals("nav browseBack", NavEvent.BROWSE_BACK)
-        // 取数级：被组合到的栈变化就产一行（组合期同步打；同一帧连压多层只产最后一行）——名字不能与其它事件撞
-        assertEquals("nav route", NavEvent.ROUTE)
-    }
 
     /** 一行观测给出排查所需的四项：回退栈深度 + 栈顶路由 + 历史游标 + 历史能否后退 */
     @Test

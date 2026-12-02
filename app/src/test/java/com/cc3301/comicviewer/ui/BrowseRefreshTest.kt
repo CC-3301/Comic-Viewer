@@ -107,7 +107,7 @@ class BrowseRefreshTest {
         )
         assertNotNull("清掉之后封面照旧取得到", source.coverBytes(book.id))
         assertEquals(
-            "清缓存之后确实重新读了一次字节（旧口径这里会是空列表：仍命中缓存）",
+            "清缓存之后确实重新读了一次字节（仍命中缓存时这里会是空列表）",
             listOf("/001.jpg"),
             backend.readPaths,
         )

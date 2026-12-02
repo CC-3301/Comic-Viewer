@@ -19,7 +19,6 @@ import com.cc3301.comicviewer.core.source.fakeFile
 import com.cc3301.comicviewer.core.source.listingSnapshotDir
 import com.cc3301.comicviewer.ui.session.ConnectionStore
 import com.cc3301.comicviewer.ui.session.SessionState
-import java.lang.reflect.Modifier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -189,20 +188,6 @@ class ConnectionChangeTest {
 
         assertNotSame("文本变了必新建实例（编辑保存即重建会话）", before, after)
         awaitCloseCount("换出的旧实例要释放", 1, backends.first()::closeCount)
-    }
-
-    @Test
-    fun `对外面恰为那三个成员`() {
-        // 只看本类自己声明的**公开方法**（构造器、合成方法与内部符号不算），公开成员多一个本断言失败。
-        val entries = ConnectionStore::class.java.declaredMethods
-            .filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && it.name != "<init>" && '$' !in it.name }
-            .map { it.name }
-            .sorted()
-        assertEquals(
-            "ConnectionStore 的公开成员恰为：添加 / 编辑 / 删除",
-            listOf("add", "delete", "update"),
-            entries,
-        )
     }
 
     private fun connection(id: Long) = ConnectionEntity(

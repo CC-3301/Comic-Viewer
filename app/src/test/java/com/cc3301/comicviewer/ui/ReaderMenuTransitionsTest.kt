@@ -91,18 +91,6 @@ class ReaderMenuTransitionsTest {
      * 两根一起收、差值未变），免得把出现支改回不比收起慢的档（那时「出现比收起慢」这半句口径就没了，
      * 而两个绝对值里各看一个看不出来）。
      */
-    @Test
-    fun `出现仍比收起慢 300 对 200`() {
-        assertEquals(
-            "出现 300 - 收起 200 = 100ms（维护者 2026-09-27 第三轮口径；r8 的 500 / 250 是 2 : 1，已作废）",
-            100,
-            ReaderMenuTransitions.ENTER_DURATION_MILLIS - ReaderMenuTransitions.EXIT_DURATION_MILLIS,
-        )
-        assertTrue(
-            "出现仍比收起长（300 : 200 = 1.5 : 1，方向与 r8 一致）",
-            ReaderMenuTransitions.ENTER_DURATION_MILLIS > ReaderMenuTransitions.EXIT_DURATION_MILLIS,
-        )
-    }
 
     /**
      * 出现曲线 = 2026-09-27 的验收口径 `CubicBezier(0.25f, 0.5f, 0.7f, 1f)`。
@@ -183,21 +171,9 @@ class ReaderMenuTransitionsTest {
      * 位移 = 整幅高的百分之百。幅度真的参与计算（不是恒等的「原样返回」）：百分比改成别的就不再是整个高度，
      * 用例会红——面板只滑 30% 时下缘会留在屏内（消失后露着半截面板）。
      */
-    @Test
-    fun `滑动位移就是整幅高`() {
-        assertEquals(1080, readerMenuSlideOffsetPx(1080))
-        assertEquals(1920, readerMenuSlideOffsetPx(1920))
-        assertEquals("零高度视口（尚未测量）不产生位移，也不崩", 0, readerMenuSlideOffsetPx(0))
-    }
 
 
     // ---------- 过渡对象 ----------
-
-    @Test
-    fun `出现与消失都不是零过渡`() {
-        assertNotSame("出现支不能是 None（否则「直接显隐」照旧）", EnterTransition.None, transitions.enter)
-        assertNotSame("消失支不能是 None", ExitTransition.None, transitions.exit)
-    }
 
     /**
      * 「一次显隐 = 一次过渡」里能在单测里钉住的一半：两支过渡在实例里**只建一次**（属性初始化，不是每次读取

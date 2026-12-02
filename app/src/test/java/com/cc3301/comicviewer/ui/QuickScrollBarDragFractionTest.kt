@@ -1,7 +1,6 @@
 package com.cc3301.comicviewer.ui
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 /**
@@ -13,20 +12,19 @@ import org.junit.Test
  * = 几何进度 × 行程，直接由它决定。
  *
  * **判别力**：拖动支路若把行内比例归零（位置只由整数行索引给出），半行落点与整行落点给出的比例相同，
- * [半行落点的比例落在两条目之间] 与 [不同行内偏移给出不同比例] 一起变红。
+ * [行内偏移与比例同一换算] 变红。
  */
 class QuickScrollBarDragFractionTest {
 
-    /** 行距 100px 下的半行落点：比例 0.5（位置落在两条目中间，不是行首） */
+    /**
+     * 行内偏移与比例是**同一套换算**：行首 0、半行 0.5、四分之一行 0.25。
+     * 行内比例恒 0 时这些落点全给 0，本条红。
+     */
     @Test
-    fun `半行落点的比例落在两条目之间`() {
-        assertEquals(0.5f, quickScrollBarDragScrollFraction(rowOffsetPx = 50, rowExtentPx = 100), 1e-6f)
-    }
-
-    /** 行首落点：比例 0（与屏内比例同口径） */
-    @Test
-    fun `行首落点的比例为零`() {
-        assertEquals(0f, quickScrollBarDragScrollFraction(rowOffsetPx = 0, rowExtentPx = 100), 1e-6f)
+    fun `行内偏移与比例同一换算`() {
+        assertEquals("行首落点：比例 0（与屏内比例同口径）", 0f, quickScrollBarDragScrollFraction(rowOffsetPx = 0, rowExtentPx = 100), 1e-6f)
+        assertEquals("半行落点：比例 0.5（位置落在两条目中间，不是行首）", 0.5f, quickScrollBarDragScrollFraction(rowOffsetPx = 50, rowExtentPx = 100), 1e-6f)
+        assertEquals(0.25f, quickScrollBarDragScrollFraction(rowOffsetPx = 25, rowExtentPx = 100), 1e-6f)
     }
 
     /** 行距取不到（首帧未布局、≤0）：退回 0，不除零 */
@@ -34,14 +32,5 @@ class QuickScrollBarDragFractionTest {
     fun `行距取不到时退回零`() {
         assertEquals(0f, quickScrollBarDragScrollFraction(rowOffsetPx = 50, rowExtentPx = 0), 1e-6f)
         assertEquals(0f, quickScrollBarDragScrollFraction(rowOffsetPx = 50, rowExtentPx = -100), 1e-6f)
-    }
-
-    /** 行内偏移不同 ⇒ 比例不同：旧口径（恒 0）下两个落点的本体位置重合，本条红 */
-    @Test
-    fun `不同行内偏移给出不同比例`() {
-        assertNotEquals(
-            quickScrollBarDragScrollFraction(rowOffsetPx = 25, rowExtentPx = 100),
-            quickScrollBarDragScrollFraction(rowOffsetPx = 0, rowExtentPx = 100),
-        )
     }
 }

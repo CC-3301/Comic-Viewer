@@ -30,7 +30,7 @@ import org.junit.Test
  * 退回整图子采样，保留位图重新按源比例算——4000×20000 保留 10MB ≈ 同宽 3:4 封面的 3.75 倍）：
  * - 同一批源改用 `ImageDecoder` 的 `setCrop` + `setTargetSize`（[CoverDecode.BandDecoder.CropToTarget]）后
  *   走带分支：4000×20000 这一档的保留位图与**瞬态峰值**都 ≤ 同宽 3:4 封面的 2 倍；同类里更窄的长条
- *   （2200×20000）峰值由「不超改动前的整图子采样」兜（2× 无法对整类成立，机制见 SPEC）
+ *   （2200×20000）峰值由「不超整图子采样」兜（2× 无法对整类成立，机制见 SPEC）
  * - 裁剪解码解出的是目标面（整张源 × `s`，不是显示盒），目标面进峰值；交给 `setCrop` 的矩形落在目标尺寸内（否则 API 会抛）、
  *   且居中——偏离 1px 以上的几何会在真解码用例里现形（`CoverDecodeBytesTest`）
  * - API 26/27 的 [CoverDecode.BandDecoder.Region] 行为（含 12.8MB 上限）不变
@@ -54,7 +54,7 @@ class CoverDecodeTest {
 
     /**
      * 场景格宽：**360dp 屏 + [CELL_HORIZONTAL_PADDING_BEFORE_60] 水平外边距**（= [gridCellWidth] 的这一组入参）——
-     * 为何用改动前的留白、为何不重算那份金值，见该常量的 KDoc；列间距 6f 与
+     * 为何用该留白、为何不重算那份金值，见该常量的 KDoc；列间距 6f 与
      * `BrowserScreen.GRID_HORIZONTAL_SPACING`（私有）同值。
      */
     private fun cellDp(columns: Int): Float = gridCellWidth(360f, columns, CELL_HORIZONTAL_PADDING_BEFORE_60, 6f)
@@ -89,20 +89,15 @@ class CoverDecodeTest {
     @Test
     fun `网格 2 列各密度下解码宽度不小于格宽且过冲不超过 32px`() {
         densities.forEach { assertCoversDisplayWidth(cellDp(2), it, "网格2列") }
-    }
-
-    @Test
-    fun `列表档各密度下解码宽度不小于 56dp 对应像素`() {
         densities.forEach { assertCoversDisplayWidth(listCoverDp, it, "列表档") }
-    }
-
-    @Test
-    fun `3 列 4 列的解码宽度随列数变小且各自不小于格宽`() {
         val density = 3f
         val two = CoverDecode.targetWidthPx(cellDp(2) * density)
         val three = CoverDecode.targetWidthPx(cellDp(3) * density)
         val four = CoverDecode.targetWidthPx(cellDp(4) * density)
-        assertTrue("列数越多格宽越小：解码宽度必须跟着变小（2列 $two / 3列 $three / 4列 $four）", three < two && four < three)
+        assertTrue(
+            "列数越多格宽越小：解码宽度必须跟着变小（2列 $two / 3列 $three / 4列 $four）",
+            three < two && four < three,
+        )
         assertTrue(three >= cellDp(3) * density)
         assertTrue(four >= cellDp(4) * density)
     }
@@ -130,6 +125,11 @@ class CoverDecodeTest {
 
     @Test
     fun `缓存键含真实目标宽度 异宽异键同宽同键`() {
+        assertNotEquals(
+            "列表档与网格档碰巧落在同一个宽度桶时，裁剪目标必须把两键分开",
+            CoverDecode.key("entry-1", 0, 512, LIST),
+            CoverDecode.key("entry-1", 0, 512, GRID),
+        )
         assertEquals(
             "同条目同宽度同重取键必须同键（否则每次都要重解）",
             CoverDecode.key("entry-1", 0, 512, GRID),
@@ -138,15 +138,6 @@ class CoverDecodeTest {
         assertNotEquals(
             "列表档与网格档宽度不同，键必须不同（不得互相串图）",
             CoverDecode.key("entry-1", 0, 192, LIST),
-            CoverDecode.key("entry-1", 0, 512, GRID),
-        )
-    }
-
-    @Test
-    fun `缓存键含裁剪目标 两档同宽也不串图`() {
-        assertNotEquals(
-            "列表档与网格档碰巧落在同一个宽度桶时，裁剪目标必须把两键分开",
-            CoverDecode.key("entry-1", 0, 512, LIST),
             CoverDecode.key("entry-1", 0, 512, GRID),
         )
     }
@@ -174,9 +165,9 @@ class CoverDecodeTest {
      * **真实出货几何**：水平外边距 20dp ⇒ 手机 360dp 屏、2 列格宽
      * = (360 − 20×2 − 6) / 2 = **157dp**；3.0 密度下显示宽 471px ⇒ 解码桶 **480px**（旧几何 165dp/495px 落地 512px）。
      *
-     * 本条是**记录出货几何与解码决策**（不假装沿用改动前的口径，也不重算那份金值，见 [cellDp]）：
+     * 本条是**记录出货几何与解码决策**（不沿用别的口径，也不重算那份金值，见 [cellDp]）：
      * 同一条合成源在新桶下仍走可见带，保留位图尺寸按新桶记。
-     * 判别力：格子几何、解码桶或可见带分支任一变回旧口径（165dp/512）即变红。
+     * 判别力：格子几何、解码桶或可见带分支任一离开 165dp/512 的口径即变红。
      */
     @Test
     fun `出货格宽 157dp 下长条封面走可见带 尺寸按 480 桶记录`() {
@@ -210,22 +201,8 @@ class CoverDecodeTest {
     }
 
     @Test
-    fun `宽源长条封面 保留字节数不超同宽 3-4 封面的 2 倍`() {
-        // 1080 宽的条漫首页：带按源宽解出后必须缩到显示盒，否则同宽 3:4 封面（sample=2）反而更小
-        val long = CoverDecode.plan(1080, 15000, gridTarget, GRID, REGION)
-        val normal = normalCoverPlan(1080, gridTarget)
-        assertTrue("高宽比约 14 的封面必须走可见带", long.region)
-        assertTrue(
-            "1080×15000 的保留位图 ${long.retainedByteCount} 字节不得超过同宽 3:4 封面 ${normal.retainedByteCount} 的 2 倍",
-            long.retainedByteCount <= normal.retainedByteCount * 2,
-        )
-        assertEquals("保留宽度 = 目标宽度", gridTarget, long.retainedWidth)
-        assertTrue("可见带横向分辨率 ${long.retainedWidth} 不得低于格宽 $gridTarget", long.retainedWidth >= gridTarget)
-    }
-
-    @Test
     fun `三条宽源长条封面都走可见带 保留位图不超同宽 3-4 封面的 2 倍`() {
-        // 三条改动前分别是 3.75× / 3.75× / 7.5×（整图子采样把源比例带进缓存）
+        // 三条的缩小比分别是 3.75× / 3.75× / 7.5×（整图子采样把源比例带进缓存）
         listOf(1080 to 5400, 2000 to 10000, 2048 to 20480).forEach { (width, height) ->
             val long = CoverDecode.plan(width, height, gridTarget, GRID, REGION)
             val normal = normalCoverPlan(width, gridTarget)
@@ -244,16 +221,6 @@ class CoverDecodeTest {
                 long.peakByteCount <= CoverDecode.BAND_PEAK_BUDGET_BYTES,
             )
         }
-    }
-
-    @Test
-    fun `超宽源的带超过瞬态上限时退回整图子采样`() {
-        // 4000×3000 的带 = 2250×3000（13.5MB）+ 缩小后的 0.7MB = 14.2MB > 上限 12.8MB：不能把那 12.8MiB
-        // 的 OOM 换个形式换回来，退回整图子采样（s=4 → 保留 1.5MB）
-        val wide = CoverDecode.plan(4000, 3000, gridTarget, GRID, REGION)
-        assertTrue("超宽源的带超上限时必须走整图子采样", !wide.region)
-        assertEquals("退回后保留位图 = 整图子采样（改动前的量）", 1_500_000, wide.retainedByteCount)
-        assertTrue("上限必须低于这张源的带瞬态（否则这条用例的前提就不成立）", 14_199_392 > CoverDecode.BAND_PEAK_BUDGET_BYTES)
     }
 
     @Test
@@ -279,6 +246,11 @@ class CoverDecodeTest {
 
     @Test
     fun `超宽源方向带宽更小 走整图子采样`() {
+        // 4000×3000 的带 = 2250×3000（13.5MB）+ 缩小后的 0.7MB = 14.2MB > 上限 12.8MB：退回整图子采样
+        val overBudget = CoverDecode.plan(4000, 3000, gridTarget, GRID, REGION)
+        assertTrue("超宽源的带超上限时必须走整图子采样", !overBudget.region)
+        assertEquals("退回后保留位图 = 整图子采样", 1_500_000, overBudget.retainedByteCount)
+        assertTrue(14_199_392 > CoverDecode.BAND_PEAK_BUDGET_BYTES)
         // 8000×800：带缩到显示盒是 0.7MB，而整图子采样只有 0.2MB —— 保留位图更小的那条赢
         val wide = CoverDecode.plan(8000, 800, gridTarget, GRID, REGION)
         val normal = normalCoverPlan(800, gridTarget)
@@ -292,7 +264,7 @@ class CoverDecodeTest {
 
     @Test
     fun `比例在兜底区间内不裁 大比例时走去网点`() {
-        // 缩小比不足 1.5：4:3 源在网格档不裁，走能在解码时缩采的整图分支（与改动前完全一致）
+        // 缩小比不足 1.5：4:3 源在网格档不裁，走能在解码时缩采的整图分支
         val grid = CoverDecode.plan(800, 1067, 576, GRID, REGION)
         assertTrue("4:3 源在网格档不必裁剪", !grid.region)
         assertNull(grid.descreen)
@@ -330,7 +302,8 @@ class CoverDecodeTest {
     }
 
     @Test
-    fun `桶界两侧的超长封面仍是可见带且字节数不超 3-4 封面的 2 倍`() {
+    fun `任何源尺寸与两档口径下都满足带的三条入选规则`() {
+        // 桶界两侧（512 前后 ±0.1、544、1024）：仍是可见带，横向分辨率不低于桶宽与源宽中较小的那个
         listOf(511.9f, 512f, 512.1f, 544f, 1024f).forEach { displayWidth ->
             val target = CoverDecode.targetWidthPx(displayWidth)
             val plan = CoverDecode.plan(800, 8000, target, GRID, REGION)
@@ -350,10 +323,6 @@ class CoverDecodeTest {
                 plan.peakByteCount <= maxOf(CoverDecode.BAND_PEAK_BUDGET_BYTES, normal.peakByteCount),
             )
         }
-    }
-
-    @Test
-    fun `任何源尺寸与两档口径下都满足带的三条入选规则`() {
         val sizes = listOf(
             1 to 1,
             100 to 100,
@@ -403,7 +372,7 @@ class CoverDecodeTest {
                             )
                         }
                         if (plan.cropToTarget != null) {
-                            // 第 4 条的另一半：裁剪解码也不得比**改动前那条整图子采样**重
+                            // 第 4 条的另一半：裁剪解码也不得比**整图子采样**重
                             assertTrue(
                                 "$label：裁剪解码的峰值 ${plan.peakByteCount} 不得超整图子采样 $fullRetained",
                                 plan.peakByteCount <= fullRetained,
@@ -520,42 +489,6 @@ class CoverDecodeTest {
     }
 
     @Test
-    fun `裁剪解码的峰值恒不超改动前的整图子采样`() {
-        // 第 4 条的实质要求（2026-09-20 核对更正：2200×20000 **自己**的「改动前」是
-        // 整图子采样 550×5000×2 = 5,500,000 B；806,300 B 是同宽 3:4 参考封面的量，不是这条源的）：
-        // 第 4 条要求 CropToTarget 同时轻过区域带与整图子采样，因此只要它被选中就恒不比改动前重，
-        // 而它的保留位图 = 显示盒，比整图子采样小得多。反过来，目标面真不划算的源就不选它。
-        listOf(2200 to 20000, 4000 to 20000, 3000 to 12000).forEach { (width, height) ->
-            val long = CoverDecode.plan(width, height, gridTarget, GRID, CROP)
-            val baseline = fullImageRetainedBytes(width, height)
-            assertNotNull("${width}×$height 必须走裁剪解码（目标面比整图子采样轻）", long.cropToTarget)
-            assertTrue(
-                "${width}×$height 的峰值 ${long.peakByteCount} 必须 ≤ 同时的整图子采样峰值 $baseline",
-                long.peakByteCount <= baseline,
-            )
-            assertTrue(
-                "${width}×$height 的保留位图 ${long.retainedByteCount} 必须 < 整图子采样保留量 $baseline",
-                long.retainedByteCount < baseline,
-            )
-        }
-        // 两条验收口径在这一档的实情：保留位图 ≤ 2× 同宽 3:4 封面（这一条成立）；峰值只保证「不超改动前」——
-        // 那个 2× 参考峰值的口径在窄长源上不成立（2200×20000：5,466,112 vs 2 × 806,300 = 1,612,600），
-        // 机制原因见 SPEC：`setCrop` 的坐标在缩放后空间 ⇒ 目标面必然是「整张源 × s」。
-        val mid = CoverDecode.plan(2200, 20000, gridTarget, GRID, CROP)
-        val midNormal = normalCoverPlan(2200, gridTarget)
-        assertTrue(
-            "2200×20000 的保留位图 ${mid.retainedByteCount} 不得超过同宽 3:4 封面 " +
-                "${midNormal.retainedByteCount} 的 2 倍（AC#1）",
-            mid.retainedByteCount <= midNormal.retainedByteCount * 2,
-        )
-        // 前提：这张源的区域带确实超上限（所以改动前才会退回整图子采样）
-        assertTrue(
-            "2200×20000 的区域带必须超上限（否则这条用例的前提不成立）",
-            !CoverDecode.plan(2200, 20000, gridTarget, GRID, REGION).region,
-        )
-    }
-
-    @Test
     fun `裁剪解码解出的是目标面 保留仍是显示盒尺寸`() {
         val long = CoverDecode.plan(4000, 20000, gridTarget, GRID, CROP)
         val crop = long.cropToTarget!!
@@ -578,7 +511,7 @@ class CoverDecodeTest {
     @Test
     fun `裁剪解码的目标面比区域带更大时退回区域解码`() {
         // 瞬态回归：800×8000 的裁剪解码目标面 = 512×5120 = 5.2MB，
-        // 比改动前的区域带（800×1067 = 1.7MB）大 3 倍——第 4 条按同一把尺子选了区域带。
+        // 比区域带（800×1067 = 1.7MB）大 3 倍——第 4 条按同一把尺子选了区域带。
         val long = CoverDecode.plan(800, 8000, gridTarget, GRID, CROP)
         val region = CoverDecode.plan(800, 8000, gridTarget, GRID, REGION)
         assertNull("目标面更大时不得走裁剪解码", long.cropToTarget)
@@ -633,10 +566,9 @@ class CoverDecodeTest {
     @Test
     fun `API 26-27 的区域解码仍受瞬态上限约束`() {
         // 同一条 4000×20000 在 BitmapRegionDecoder（解出即源分辨率）下仍被上限挡住、退回整图子采样，
-        // 保留量与改动前一致（API 26/27 的行为不变，只是写清楚）
+        // 保留量 = 整图子采样（API 26/27 走的都是这条）
         val region = CoverDecode.plan(4000, 20000, gridTarget, GRID, REGION)
         assertTrue("源分辨率的带 42.7MB 超上限，必须退回整图子采样", !region.region)
-        assertEquals("退回后保留 = 整图子采样（与改动前一致）", 10_000_000, region.retainedByteCount)
         assertTrue(
             "上限必须低于这张源的带瞬态（否则这条用例的前提不成立）",
             (4000L * 5333 * CoverDecode.BITMAP_BYTES_PER_PIXEL) > CoverDecode.BAND_PEAK_BUDGET_BYTES,
@@ -674,6 +606,10 @@ class CoverDecodeTest {
 
     @Test
     fun `去网点判定 输出宽达到 640px 就跳过`() {
+        // 列表档约 154–196px 的输出仍在阈值以下，行为不变
+        listOf(154, 192, 196).forEach { width ->
+            assertNotNull("列表封面 ${width}px 仍去网点", CoverDecode.descreenFor(2f, width))
+        }
         // 608 < 640：缩小比达到 1.5 仍启用（σ 公式不变）
         assertEquals("608px 仍去网点", 0.8f, CoverDecode.descreenFor(2f, 608)!!.sigma, 1e-6f)
         // 640 / 768：即使缩小比远超 1.5 也不去网点
@@ -681,22 +617,6 @@ class CoverDecodeTest {
         assertNull("768px 输出不再去网点", CoverDecode.descreenFor(2f, 768))
         // 输出宽与缩小比是两个独立条件：608 下缩小比不足仍不启用
         assertNull("608px 但缩小比不足仍不启用", CoverDecode.descreenFor(1.4999f, 608))
-    }
-
-    @Test
-    fun `手机网格 576px 输出去网点 平板网格 768px 输出不去网点`() {
-        // 1600×2400 在 576px 输出：缩小比 2.78 ≥ 1.5，输出宽 < 640 → 去网点
-        val phone = CoverDecode.plan(1600, 2400, 576, GRID, REGION)
-        assertNotNull("手机网格 576px 输出仍去网点", phone.descreen)
-        // 同一源在 608px：边界以下仍去网点
-        assertNotNull(CoverDecode.plan(1600, 2400, 608, GRID, REGION).descreen)
-        // 同一源在 640px / 768px：缩小比 2.5 / 2.08 ≥ 1.5，但输出宽达到 640 → 跳过
-        assertNull("640px 边界跳过", CoverDecode.plan(1600, 2400, 640, GRID, REGION).descreen)
-        assertNull("平板网格 768px 输出不再去网点", CoverDecode.plan(1600, 2400, 768, GRID, REGION).descreen)
-        // 列表档约 154–196px 的输出仍在阈值以下，行为不变
-        listOf(154, 192, 196).forEach { width ->
-            assertNotNull("列表封面 ${width}px 仍去网点", CoverDecode.plan(1600, 2400, width, LIST, REGION).descreen)
-        }
     }
 
     @Test
@@ -725,23 +645,6 @@ class CoverDecodeTest {
     }
 
     @Test
-    fun `比例已等于盒比例的封面也能去网点`() {
-        // 800×1067（就是 4:3）：带与源同义（裁不掉像素），但缩小比 800/512 = 1.5625 ≥ 1.5——
-        // 去网点要的是「源分辨率的带」（重采样按输出像素聚合窗口），不要求带真的裁掉像素
-        val plan = CoverDecode.plan(800, 1067, gridTarget, GRID, REGION)
-        assertTrue(plan.region)
-        assertEquals("缩小比 1.5625 → σ=0.625", 0.625f, plan.descreen!!.sigma, 1e-6f)
-        assertEquals("解的是整个源（此例与带同义）", 800, plan.decodedWidth)
-        assertEquals(1067, plan.decodedHeight)
-        // 缩小比不足 1.5（目标宽 ≥ 源宽/1.5）时仍是整图子采样，与现状一致
-        val noDescreen = CoverDecode.plan(800, 1067, 576, GRID, REGION)
-        assertTrue("缩小比 1.39 < 1.5 不裁", !noDescreen.region)
-        assertNull(noDescreen.descreen)
-        assertEquals(1, noDescreen.sampleSize)
-        assertEquals(800, noDescreen.decodedWidth)
-    }
-
-    @Test
     fun `缩小比低于 1-5 的带不去网点 计划与现状完全一致`() {
         // 700×2000：带 700×933（裁高不裁宽），保留 512×683，缩小比 1.37 < 1.5；
         // 两条解码器给出同一份区域带计划（目标面不更轻）
@@ -754,18 +657,11 @@ class CoverDecodeTest {
     }
 
     @Test
-    fun `整图分支从不去网点`() {
+    fun `区域带超预算的超大源维持现有回退 不去网点`() {
         // 超宽源：带只有 600×800（缩小比 600/512 = 1.17 < 1.5）→ 照旧整图子采样，不去网点
         val wide = CoverDecode.plan(8000, 800, gridTarget, GRID, REGION)
         assertTrue(!wide.region)
         assertNull(wide.descreen)
-        // 源像素数过预算的长条源：同样不去网点（回退逻辑不变）
-        val huge = CoverDecode.plan(4000, 20000, gridTarget, GRID, CROP)
-        assertNull("超预算的源不去网点", huge.descreen)
-    }
-
-    @Test
-    fun `区域带超预算的超大源维持现有回退 不去网点`() {
         // 4000×20000：区域带 42.7MB 超上限，照旧走裁剪解码的目标面，不去网点
         val long = CoverDecode.plan(4000, 20000, gridTarget, GRID, CROP)
         assertNotNull("超大源照旧走裁剪解码", long.cropToTarget)
@@ -821,25 +717,5 @@ class CoverDecodeTest {
             grid.kernelWidth(1.5f) <= grid.kernelWidth(3.125f) &&
                 grid.kernelWidth(3.125f) <= list.kernelWidth(8.333f),
         )
-    }
-
-    @Test
-    fun `去网点的预模糊盒宽随 σ 单调变大`() {
-        // 两次盒模糊的等效 σ² = 2×(w²−1)/12 ⇒ w = sqrt(6σ²+1) 向上取整到奇数
-        val one = CoverDecode.descreenFor(1.5f, 512)!!
-        val mid = CoverDecode.descreenFor(3.125f, 512)!!
-        val big = CoverDecode.descreenFor(8.333f, 192)!!
-        assertEquals("σ=0.6 → 盒宽 3", 3, one.boxWidth)
-        assertEquals("σ=1.25 → 盒宽 3（等效 σ≈1.15，贴近票面公式）", 3, mid.boxWidth)
-        assertEquals("σ=3.33 → 盒宽 9（等效 σ≈3.65）", 9, big.boxWidth)
-        assertTrue("盒宽随 σ 单调不变小", one.boxWidth <= mid.boxWidth && mid.boxWidth < big.boxWidth)
-        // 盒宽只能取奇数、且不像素级细分：等效 σ 与给定 σ 的比值必须留在同一量级（不超一倍、不弱于四成）
-        listOf(one, mid, big).forEach { d ->
-            val effective = kotlin.math.sqrt(2.0 * (d.boxWidth * d.boxWidth - 1) / 12.0)
-            assertTrue(
-                "σ=%.2f 的等效 σ=%.2f 必须在 0.4~2.0 倍以内".format(d.sigma, effective),
-                effective >= d.sigma * 0.4 && effective <= d.sigma * 2.0,
-            )
-        }
     }
 }

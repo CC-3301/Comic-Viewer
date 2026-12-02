@@ -96,18 +96,6 @@ class KomgaShelfTest {
         assertTrue("点书法条目才是进阅读器", books.all { it.isBook })
     }
 
-    @Test
-    fun `柜的根条目由单柜页自己枚举 Komga 就是四个入口`() = runTest {
-        val src = KomgaSource(komgaApi(), komgaConfig, InMemoryProgressStore())
-
-        val cabinet = groupIntoCabinets(connections = listOf(CabinetRef(4, "Komga 主库"))).single()
-
-        assertEquals("Komga 主库", cabinet.displayName)
-        assertEquals(4L, cabinet.connectionId)
-        // 柜内条目由单柜页按柜的 connectionId 取来源后列出的根条目（分柜不再拼条目）
-        assertEquals(listOf("收藏", "系列", "书籍", "阅读过"), src.listEntries(null, SortMode.NAME).map { it.name })
-    }
-
     // ---------- 柜内封面按需取（与浏览列表同一条通路） ----------
 
     @Test

@@ -18,11 +18,11 @@ import org.junit.Test
  *
  * 删掉 `net=` 后给出的判读规则是「`disk=false` 且没有 `remoteRead` ⇒ 被进程内块缓存接住、慢不在网络」。
  * **这条对图片书不成立**：图片书的页字节走 `FilePageRef.bytes()` → `node.readBytes()`，每一次都真读一次
- * 来源后端，而这条路上**根本不发 `remoteRead`**。按旧规则会把自己正确的根因（网络慢）**反向排除**，
+ * 来源后端，而这条路上**根本不发 `remoteRead`**。只看 `remoteRead` 的缺席会把正确的根因（网络慢）**反向排除**，
  * 取数白做。
  *
- * 修法 = 给来源侧 `loadPage` 加一个**每个页路径都会发**的字段 `from=`，判读规则按它分两段写；本用例锁两件：
- * ① 图片书取页发 `from=image`，且这条路上**确实不发** `remoteRead`（把旧规则的错误前提钉成可执行断言——
+ * 判读规则 = 来源侧 `loadPage` 发一个**每个页路径都会发**的字段 `from=`，按它分两段写；本用例锁两件：
+ * ① 图片书取页发 `from=image`，且这条路上**确实不发** `remoteRead`（这条路径一改即红——
  *    哪天这条路径真开始发 `remoteRead`，本用例会红，规则文字必须同步改）；
  * ② 压缩包书取页发 `from=archive`（另一条判读分支的接线）。
  * 拿掉 ` from=…` 这个字段两条例都会红（不是只改注释）。
@@ -83,7 +83,7 @@ class DocumentTreePageFetchProbeTest {
         assertTrue("要带上取页耗时：$line", field(line, "ms").toLong() >= 0L)
 
         assertTrue(
-            "图片书这条页路径本就不发 remoteRead——旧判读规则（拿 remoteRead 的缺席当「没走网络」）因此会把" +
+            "图片书这条页路径不发 remoteRead——判读「没走网络」不能只看 remoteRead 的缺席，否则会把" +
                 "网络慢反向排除（票 #113 r4）。若这条断言红了，说明该路径开始发 remoteRead，判读规则要同步改：" +
                 "lines=" + recordedLines(),
             recordedLines().none { it.startsWith("remoteRead") },

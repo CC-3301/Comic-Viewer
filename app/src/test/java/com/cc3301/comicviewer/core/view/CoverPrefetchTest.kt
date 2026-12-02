@@ -81,9 +81,9 @@ class CoverPrefetchTest {
 
     @Test
     fun `缓存淘汰后滚回来会重新预取`() {
-        // 旧口径把「已预取」永久记在记帐本里，与字节缓存的淘汰（64 条 ∩ 8MB，淘汰最旧）
+        // 「已预取」不能永久记在记帐本里：字节缓存会淘汰（64 条 ∩ 8MB，淘汰最旧），
         // 无联动 ⇒ 长列表滚远再滚回时，界面以为已有、缓存里其实已经空了，这一层预取就彻底失效。
-        // 现在判据问的是缓存本身：淘汰后再进窗口 → 重新发（旧口径下这条用例会失败）。
+        // 判据问的是缓存本身：淘汰后再进窗口 → 重新发。
         val ledger = CoverPrefetchLedger(inFlight = InFlight())
         var cached = true
 
@@ -95,7 +95,7 @@ class CoverPrefetchTest {
 
     @Test
     fun `被取消的那批要放回 下一次窗口变化仍能预取`() {
-        // 这是回归用例：旧口径在**发请求之前**就登记，不区分「取消」，
+        // 回归要点：登记在**请求发出之后**，取消要单独区分，
         // 于是快速滑动（窗口每帧都在变 → collectLatest 取消上一批）过后的条目在本会话内永远不会再被预取
         val ledger = CoverPrefetchLedger(inFlight = InFlight())
         val batch = ledger.begin(0..1, bytesCandidates, noneCached)
@@ -117,7 +117,7 @@ class CoverPrefetchTest {
 
     @Test
     fun `到尝试上限后不再重试`() {
-        // 另一半：可重试不等于无限重试——旧口径就是「每次窗口变化把整窗重发」
+        // 另一半：可重试不等于无限重试——每次窗口变化只重发窗口内的新条目
         // （Komga 容器行的兜底链一次最多 4 个请求，滚一下就被重发一遍）
         val ledger = CoverPrefetchLedger(inFlight = InFlight())
         repeat(CoverPrefetchLedger.MAX_ATTEMPTS_PER_SESSION) {
@@ -183,23 +183,14 @@ class CoverPrefetchTest {
 
         assertTrue("位图在封面分区里 ⇒ 这一条不用再预取", available)
         assertEquals("位图那条判定先命中：字节缓存一次都不问", 0, bytesAsked)
-    }
 
-    @Test
-    fun `预取资格：位图不在但字节已在也算已有`() {
-        var bytesAsked = 0
-
-        val available = CoverPrefetch.alreadyAvailable(
+        var bytesAskedInFallback = 0
+        val byteOnly = CoverPrefetch.alreadyAvailable(
             hasBitmap = { false },
-            hasCachedBytes = { bytesAsked++; true },
+            hasCachedBytes = { bytesAskedInFallback++; true },
         )
-
-        assertTrue("字节在来源缓存里 ⇒ 不占预取名额（只省一次来源往返，不需再取）", available)
-        assertEquals("位图没命中才轮到字节缓存", 1, bytesAsked)
-    }
-
-    @Test
-    fun `预取资格：两者都没有才需要预取`() {
+        assertTrue("字节在来源缓存里 ⇒ 不占预取名额（只省一次来源往返，不需再取）", byteOnly)
+        assertEquals("位图没命中才轮到字节缓存", 1, bytesAskedInFallback)
         assertFalse(CoverPrefetch.alreadyAvailable(hasBitmap = { false }, hasCachedBytes = { false }))
     }
 }

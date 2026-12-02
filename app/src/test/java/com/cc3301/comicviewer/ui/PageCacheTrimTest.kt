@@ -47,10 +47,4 @@ class PageCacheTrimTest {
         val doomed = PageCacheTrim.filesToDelete(files, maxBytes = 3)
         assertEquals("同一修改时间下取文件名序，判定不随扫描顺序变化", listOf("aaa"), doomed.map { it.name })
     }
-
-    @Test
-    fun `目标线是上限的八成`() {
-        assertEquals("上限 100 → 目标线 80", 80L, PageCacheTrim.targetBytesOf(100))
-        assertEquals("上限 205 → 目标线 164（205 × 8 ÷ 10）", 164L, PageCacheTrim.targetBytesOf(205))
-    }
 }

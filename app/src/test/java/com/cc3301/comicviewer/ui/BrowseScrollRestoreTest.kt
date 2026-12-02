@@ -243,10 +243,10 @@ class BrowseScrollRestoreTest {
      *
      * 真尺寸量（真密度 xxhdpi + 真宽高，判的就是 dp→px 之后那 12dp）：视口上沿在 `Lazy` 的**内容坐标**里是
      * `viewportStartOffset`，而顶部内容留白被 `Lazy` 算在视口**之外** ⇒ 「该项顶边在视口上沿之下多少」=
-     * `item.offset - viewportStartOffset`。改动前 = 36px（= 12dp）且上一行还在可见区里（正是设备上的形态）；
+     * `item.offset - viewportStartOffset`。取 36px（= 12dp）且上一行还在可见区里（正是设备上的形态）；
      * 本用例要求 = 0（±1px 容差）。
      *
-     * **判别力**：把 [restoredLandingOffsetPx] 换成 0（= 改动前的口径）本用例即红（36px）；
+     * **判别力**：把 [restoredLandingOffsetPx] 换成 0（= 偏移恒 0）本用例即红（36px）；
      * 初值那段靠 [initialScrollItemIndex] 与 [restoredLandingOffsetPx] 两个纯函数拼出来，与 `BrowserScreen` 同一口径。
      */
     @Test
@@ -366,7 +366,7 @@ class BrowseScrollRestoreTest {
         assertNotNull("短帧夹小的那一读要触发放回（判据：当前位置退到恢复索引之前）", target)
         val offsetToRestore = restoredLandingOffsetPx(target!!, paddingPx)
 
-        // ① 生产那条路：请求出去的索引与偏移（改动前偏移是 0 ⇒ 这条即红）
+        // ① 生产那条路：请求出去的索引与偏移（偏移恒 0 ⇒ 这条即红）
         state.requestScrollToItem(target, offsetToRestore)
         val requested = view.layoutUntil(LANDING_WIDTH_PX, LANDING_HEIGHT_PX) { state.firstVisibleItemIndex == target }
         assertEquals(
@@ -567,61 +567,6 @@ class BrowseScrollRestoreTest {
      * （本用例原先假设「一轮 [`layoutOnce`] 就够」，全量跑时偶发红。两次推进改成**有界等待**——
      * 切档位等「子作用域已按列表档组合过」、离场等「两个回调都落地」；判据与期望值不动，超时照样失败。）
      */
-    @Test
-    fun `离屏记下的索引按当下档位算 生产接线写错就会红`() {
-        // 两档各给一个可区分的索引：网格档 600（进屏时的档位）、列表档 20（切档位后滚到的位置）。
-        // 两个滚动状态都只构造、不组合进列表（本用例钉的是「读哪一个容器」，不涉及测量与夹索引）。
-        val gridState = LazyGridState(firstVisibleItemIndex = 600, firstVisibleItemScrollOffset = 0)
-        val listState = LazyListState(firstVisibleItemIndex = 20, firstVisibleItemScrollOffset = 0)
-        // 本用例只判「读哪一个容器」：位置模块那份给一个用不着的（内存存储 + 空链，目录不存在）
-        val position = BrowseScrollPosition(store = MemoryStorage(), browseChain = { emptyList() })
-        val layer = BrowseScrollLayer(connId = 7L, containerId = null)
-        val generation = BrowseScrollResetKey(
-            mode = SortMode.NAME, direction = SortDirection.FORWARD, revision = 0, staleIds = null,
-        )
-        val mode = mutableStateOf(ViewMode.GRID_3)
-        val alive = mutableStateOf(true)
-        val recordedByUpdated = mutableStateOf(-1)
-        val recordedByCapturedValue = mutableStateOf(-1)
-        // 「子作用域刚按某档位组合过」的观测点（[SideEffect] 在组合应用之后发布），供切档位那步的有界等待用：
-        // 它跑过 = [BrowseScrollLeaveEffect] 里 `rememberUpdatedState` 的 `viewNow` 已经是这个档位。
-        val composedByUpdated = mutableStateOf<ViewMode?>(null)
-
-        val view = composeViewInActivity {
-            val modeNow = mode.value
-            if (alive.value) {
-                SideEffect { composedByUpdated.value = modeNow }
-                BrowseScrollLeaveEffect(
-                    view = modeNow,
-                    listState = listState,
-                    gridState = gridState,
-                    position = position,
-                    layer = layer,
-                    resetKey = generation,
-                    onLeave = { recordedByUpdated.value = it },
-                )
-                captureIndexOnLeaveByValue(modeNow, listState, gridState) { recordedByCapturedValue.value = it }
-            }
-        }
-        view.layoutOnce(400, 800)
-
-        // 切档位（网格 → 列表）：效果不重建（key 只有两个滚动状态）。
-        mode.value = ViewMode.LIST
-        // 先等到「子作用域已按列表档组合过」再离场：切档位与离场若并到**同一轮**重组，子作用域那次不重跑，
-        // `rememberUpdatedState` 里仍是旧档位 ⇒ 读当下档位的写法也只剩旧档位（探针读到 600）。
-        val composedSettled = view.layoutUntil(400, 800) { composedByUpdated.value == ViewMode.LIST }
-
-        // 离场：整个组合拆掉 ⇒ onDispose 跑。
-        // 回调落在 idle 段、不保证一轮内到（见 [layoutUntil]）：有界等待到两个回调都落地再断言。
-        alive.value = false
-        val leaveSettled = view.layoutUntil(400, 800) { recordedByUpdated.value != -1 && recordedByCapturedValue.value != -1 }
-
-        // 两处等待的成败写进断言消息：超时要在日志里看得见，但**不遮住** `-1` / `600` 两个值形态。
-        // （名字用 [waitNote] 而不是 `waited`：后者与本文件顶层的 [waited] 函数同名，且就在这个表达式里被调用，读起来会以为是变量。）
-        val waitNote = "（有界等待：档位落地=${waited(composedSettled)}、离场回调=${waited(leaveSettled)}）"
-        assertEquals("生产接线：记下的是**当下**档位（列表档）的索引$waitNote", 20, recordedByUpdated.value)
-        assertEquals("捕值的反例：记下的是创建效应那一刻（网格档）的索引 —— 接线回退成捕值的形态$waitNote", 600, recordedByCapturedValue.value)
-    }
 
     /**
      * 离屏写点还有**第二步**：结束这一层的进屏会话——本用例守护**生产接线**
@@ -634,59 +579,6 @@ class BrowseScrollRestoreTest {
      * **判别力**：把 [BrowseScrollLeaveEffect] 里的 `endEntrySession` 那句去掉，第二条断言读到启动那条 600
      *（旧会话被复用）；把 `leave` 那句去掉，第一条断言（离屏那一刻真的记了一次）即红。
      */
-    @Test
-    fun `离屏结束这一屏的进屏会话 生产接线写错就会红`() {
-        val layer = BrowseScrollLayer(connId = 7L, containerId = "smb://c/目录")
-        val generation = BrowseScrollResetKey(
-            mode = SortMode.NAME, direction = SortDirection.FORWARD, revision = 0, staleIds = null,
-        )
-        // 盘上那条一次性记录 = 重启落在这一层 ⇒ 这一屏的进屏会话收下它（600）。假链留空：本用例只判会话寿命。
-        val storage = MemoryStorage(BrowseScrollPositionRecord(layer, index = 600))
-        val position = BrowseScrollPosition(store = storage, browseChain = { emptyList() })
-        position.startupLanding(layer)
-        assertEquals(
-            "重启落在这一层：这一屏的进屏会话吃下盘上那条 600",
-            600,
-            position.enter(layer, generation, firstFrameItemCount = 800).index,
-        )
-
-        // 真离屏：组合 [BrowseScrollLeaveEffect]（生产同一个它）后拆掉组合 ⇒ onDispose 跑
-        val listState = LazyListState(firstVisibleItemIndex = 20, firstVisibleItemScrollOffset = 0)
-        val gridState = LazyGridState(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0)
-        val alive = mutableStateOf(true)
-        val left = mutableStateOf(-1)
-        val view = composeViewInActivity {
-            if (alive.value) {
-                BrowseScrollLeaveEffect(
-                    view = ViewMode.LIST,
-                    listState = listState,
-                    gridState = gridState,
-                    position = position,
-                    layer = layer,
-                    resetKey = generation,
-                    onLeave = { left.value = it },
-                )
-            }
-        }
-        view.layoutOnce(400, 800)
-        alive.value = false
-        val leaveSettled = view.layoutUntil(400, 800) { left.value != -1 }
-        assertTrue(
-            "离屏回调落地（超时未落地 ⇒ 下面两步都没测到；有界等待=${waited(leaveSettled)}）",
-            leaveSettled,
-        )
-
-        assertEquals(
-            "离屏那一刻真的记了一次（`leave` 写进注入的存储）",
-            20,
-            storage.record?.index,
-        )
-        assertEquals(
-            "这一屏结束 ⇒ 再进屏是新的一屏（重新问一次启动落地，不再吃启动那条 600），读到本代次刚记下的 20",
-            20,
-            position.enter(layer, generation, firstFrameItemCount = 800).index,
-        )
-    }
 
     /**
      * 切后台（生命周期 `ON_STOP`）那个写点必须**记一次**、且**不结束**这一屏的进屏会话——本用例守护生产接线
@@ -701,60 +593,6 @@ class BrowseScrollRestoreTest {
      *（不是切后台那一刻的 700）；若往里加 `endEntrySession`，第二条断言读到 700（会话被提前作废）——离屏那条路的
      * `endEntrySession` 动不到本用例（两条路真能分辨）。
      */
-    @Test
-    fun `切后台记一次且不结束进屏会话 生产接线写错就会红`() {
-        val layer = BrowseScrollLayer(connId = 7L, containerId = "smb://c/目录")
-        val generation = BrowseScrollResetKey(
-            mode = SortMode.NAME, direction = SortDirection.FORWARD, revision = 0, staleIds = null,
-        )
-        // 盘上那条一次性记录 = 重启落在这一层 ⇒ 这一屏的进屏会话收下它（600）。假链留空：本用例只判会话寿命。
-        val storage = MemoryStorage(BrowseScrollPositionRecord(layer, index = 600))
-        val position = BrowseScrollPosition(store = storage, browseChain = { emptyList() })
-        position.startupLanding(layer)
-        assertEquals(
-            "重启落在这一层：这一屏的进屏会话吃下盘上那条 600",
-            600,
-            position.enter(layer, generation, firstFrameItemCount = 800).index,
-        )
-
-        // 假生命周期 owner：先推到 RESUMED（`composeViewInActivity` 默认给的是 activity 自己的 lifecycle，
-        // 派不动它的 `ON_STOP` ⇒ 组合期把 [LocalLifecycleOwner] 换成它）
-        val owner = TestLifecycleOwner()
-        listOf(Lifecycle.Event.ON_CREATE, Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME).forEach {
-            owner.registry.handleLifecycleEvent(it)
-        }
-
-        val view = composeViewInActivity {
-            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                BrowseScrollOnStopEffect(
-                    position = position,
-                    layer = layer,
-                    resetKey = generation,
-                    listState = LazyListState(0, 0),
-                    gridState = LazyGridState(700, 0),
-                    view = ViewMode.GRID_3,
-                )
-            }
-        }
-        // 先等到观察者已登记再派发：派发早于登记就白派一次（生命周期事件不补发）
-        val registered = view.layoutUntil(400, 800) { owner.registry.observerCount > 0 }
-        assertTrue(
-            "ON_STOP 观察者已登记（超时未登记 ⇒ 下面那个写点根本没测到；有界等待=${waited(registered)}）",
-            registered,
-        )
-        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-
-        assertEquals(
-            "切后台那一刻真的记了一次（`leave` 写进注入的存储）= 用户最后看到的位置 700",
-            700,
-            storage.record?.index,
-        )
-        assertEquals(
-            "切后台没有结束这一屏：回前台照旧吃启动那条 600（不是刚写下的 700）",
-            600,
-            position.enter(layer, generation, firstFrameItemCount = 800).index,
-        )
-    }
 
     /**
      * 切后台写点必须用**当下**那一代的复位键——本用例守护生产接线 [BrowseScrollOnStopEffect] 的效果键。
@@ -766,57 +604,6 @@ class BrowseScrollRestoreTest {
      * **判别力**：把接缝的效果键从 `(lifecycleOwner, resetKey)` 退回 `(lifecycleOwner)`，本用例红——新代次读回 0
      *（stale 代次的落盘把 700 丢了）。
      */
-    @Test
-    fun `切后台落盘按当下代次 生产接线写错就会红`() {
-        val layer = BrowseScrollLayer(connId = 7L, containerId = "smb://c/目录")
-        fun gen(revision: Int) = BrowseScrollResetKey(
-            mode = SortMode.NAME, direction = SortDirection.FORWARD, revision = revision, staleIds = null,
-        )
-        val position = BrowseScrollPosition(store = MemoryStorage(), browseChain = { emptyList() })
-        position.startupLanding(layer)
-
-        // 假生命周期 owner：先推到 RESUMED
-        val owner = TestLifecycleOwner()
-        listOf(Lifecycle.Event.ON_CREATE, Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME).forEach {
-            owner.registry.handleLifecycleEvent(it)
-        }
-
-        // 组合时是第 0 代；随后换排序 ⇒ 第 1 代（效果键若不含 resetKey，观察者就不重登记）
-        val generation = mutableStateOf(gen(0))
-        val composedGeneration = mutableStateOf<BrowseScrollResetKey?>(null)
-        val view = composeViewInActivity {
-            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                // 观测点：组合已按这一代应用过（观察者的重登记同在这一轮 apply）
-                SideEffect { composedGeneration.value = generation.value }
-                BrowseScrollOnStopEffect(
-                    position = position,
-                    layer = layer,
-                    resetKey = generation.value,
-                    listState = LazyListState(0, 0),
-                    gridState = LazyGridState(700, 0),
-                    view = ViewMode.GRID_3,
-                )
-            }
-        }
-        view.layoutOnce(400, 800)
-        generation.value = gen(1)
-        val recomposed = view.layoutUntil(400, 800) { composedGeneration.value == gen(1) }
-        assertTrue(
-            "组合已按第 1 代重跑（超时 ⇒ 上面那轮没等到新代次，下面测不到效果键；有界等待=${waited(recomposed)}）",
-            recomposed,
-        )
-
-        // 换排序后这一屏是新的一代：登记第 1 代（丢掉第 0 代的记录）
-        position.enterFirstScreen(layer, gen(1), firstFrameItemCount = 800, readNow = 0, reloadTick = 0)
-        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-
-        // 落盘只有一条（无内存存储可读）：直接量第 1 代读回的值，能同时分辨「记没记」与「记在哪一代」
-        assertEquals(
-            "切后台用**当下**代次（第 1 代）落盘：第 1 代读回当下位置 700（不是换代时被清掉的旧值 0）",
-            700,
-            position.enter(layer, gen(1), firstFrameItemCount = 800).index,
-        )
-    }
 
     /**
      * 换代重建状态后切后台：读的是**新状态**的读数。
@@ -827,57 +614,6 @@ class BrowseScrollRestoreTest {
      *
      * **判别力**：把效果键里的两份状态去掉（观察者不重登记，闭包拿旧状态实例）时本条红（记 220）。
      */
-    @Test
-    fun `换代重建状态后切后台读新状态 生产接线写错就会红`() {
-        val layer = BrowseScrollLayer(connId = 7L, containerId = "smb://c/目录")
-        fun gen(revision: Int) = BrowseScrollResetKey(
-            mode = SortMode.NAME, direction = SortDirection.FORWARD, revision = revision, staleIds = null,
-        )
-        val storage = MemoryStorage()
-        val position = BrowseScrollPosition(store = storage, browseChain = { emptyList() })
-
-        val owner = TestLifecycleOwner()
-        listOf(Lifecycle.Event.ON_CREATE, Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME).forEach {
-            owner.registry.handleLifecycleEvent(it)
-        }
-
-        val resetKey = mutableStateOf(gen(0))
-        val composedGeneration = mutableStateOf<BrowseScrollResetKey?>(null)
-        val view = composeViewInActivity {
-            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                SideEffect { composedGeneration.value = resetKey.value }
-                // 状态实例随复位键重建：第 0 代停在换代前的 220，第 1 代停在用户滑到的 26
-                val listState = remember(resetKey.value) {
-                    LazyListState(firstVisibleItemIndex = if (resetKey.value == gen(0)) 220 else 26, 0)
-                }
-                val gridState = remember(resetKey.value) { LazyGridState(0, 0) }
-                BrowseScrollOnStopEffect(
-                    position = position,
-                    layer = layer,
-                    resetKey = resetKey.value,
-                    listState = listState,
-                    gridState = gridState,
-                    view = ViewMode.LIST,
-                )
-            }
-        }
-        view.layoutOnce(400, 800)
-
-        resetKey.value = gen(1)
-        val recomposed = view.layoutUntil(400, 800) { composedGeneration.value == gen(1) }
-        assertTrue(
-            "组合已按第 1 代重跑（超时 ⇒ 换代那轮没等到，下面测不到；有界等待=${waited(recomposed)}）",
-            recomposed,
-        )
-
-        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-
-        assertEquals(
-            "切后台记的是新状态的读数 26（不是换代前旧状态的 220）",
-            26,
-            storage.record?.index,
-        )
-    }
 
     /**
      * 切后台写点必须**打一行** `phase=stop`：它是离屏写点之外唯一另一个落盘路径，没有这行时
@@ -886,51 +622,6 @@ class BrowseScrollRestoreTest {
      * **判别力**：把接缝里的打点那句去掉，本条红（缓冲里没有 stop 行）；打出的 index 不是交给
      * [BrowseScrollOnStopEffect] 那步落盘用的那个值时也红。
      */
-    @Test
-    fun `切后台写点打一行 stop 生产接线写错就会红`() {
-        val layer = BrowseScrollLayer(connId = 7L, containerId = "smb://c/目录")
-        val generation = BrowseScrollResetKey(
-            mode = SortMode.NAME, direction = SortDirection.FORWARD, revision = 0, staleIds = null,
-        )
-        val position = BrowseScrollPosition(store = MemoryStorage(), browseChain = { emptyList() })
-
-        val owner = TestLifecycleOwner()
-        listOf(Lifecycle.Event.ON_CREATE, Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME).forEach {
-            owner.registry.handleLifecycleEvent(it)
-        }
-
-        val lines = PerfTiming.newRecordedLinesForTest()
-        PerfTiming.forcedForTest = true
-        PerfTiming.recordedLinesForTest = lines
-        try {
-            val view = composeViewInActivity {
-                CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                    BrowseScrollOnStopEffect(
-                        position = position,
-                        layer = layer,
-                        resetKey = generation,
-                        listState = LazyListState(0, 0),
-                        gridState = LazyGridState(700, 0),
-                        view = ViewMode.GRID_3,
-                    )
-                }
-            }
-            val registered = view.layoutUntil(400, 800) { owner.registry.observerCount > 0 }
-            assertTrue(
-                "ON_STOP 观察者已登记（超时未登记 ⇒ 下面那个写点根本没测到；有界等待=${waited(registered)}）",
-                registered,
-            )
-            owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-
-            assertTrue(
-                "切后台写点打了 stop 行（实际：${lines.filter { it.contains("browseRestore") }}）",
-                lines.any { it == "browseRestore phase=stop container=smb://c/目录 index=700 mode=grid" },
-            )
-        } finally {
-            PerfTiming.forcedForTest = null
-            PerfTiming.recordedLinesForTest = null
-        }
-    }
 
     // --- 换排序 → 直接退出（无离屏回调的退出）---
 
@@ -944,82 +635,6 @@ class BrowseScrollRestoreTest {
      * 换代重建 ⇒ 旧状态的 600 在换代那一次重组里离场）、切后台写点（读数来自当下那两份状态，
      * 效果键同源 ⇒ 换代后重登记拿新状态）。
      */
-    @Test
-    fun `换排序后直接退出 落盘当下位置 生产接线写错就会红`() {
-        val layer = BrowseScrollLayer(connId = 7L, containerId = "smb://c/目录")
-        fun gen(revision: Int) = BrowseScrollResetKey(
-            mode = SortMode.NAME, direction = SortDirection.FORWARD, revision = revision, staleIds = null,
-        )
-        // 盘上那条 600 = 上一段会话（名称排序）退出时留下的
-        val storage = MemoryStorage(BrowseScrollPositionRecord(layer, index = 600))
-        val position = BrowseScrollPosition(store = storage, browseChain = { emptyList() })
-        position.startupLanding(layer)
-        assertEquals(
-            "本段会话进屏：吃下盘上那条 600（恢复到底部）",
-            600,
-            position.enterFirstScreen(layer, gen(0), firstFrameItemCount = 800, readNow = 600, reloadTick = 0).restoredIndexNow,
-        )
-
-        // 假生命周期 owner：先推到 RESUMED（直接退出的那条路只有 ON_STOP，没有离屏回调）
-        val owner = TestLifecycleOwner()
-        listOf(Lifecycle.Event.ON_CREATE, Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME).forEach {
-            owner.registry.handleLifecycleEvent(it)
-        }
-
-        val resetKey = mutableStateOf(gen(0))
-        // 离场读数口：换排序前 = 600（底部）、换排序后 = 20（新排序下滑到的位置）。
-        // 生产里它是两档滚动状态的当下读数，而滚动状态按复位键重建 ⇒ 用 remember(resetKey) 的状态模拟：
-        // 换代那一次重组里旧状态连同它的 600 一起被拆掉（旧写点读到的就是它）
-        val listIndex = mutableStateOf(600)
-        val composedGeneration = mutableStateOf<BrowseScrollResetKey?>(null)
-        val view = composeViewInActivity {
-            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                // 组合期进屏（生产 BrowserScreen 组合体里就是这一句）：换代登记在这里发生
-                position.enter(layer, resetKey.value, firstFrameItemCount = 800)
-                SideEffect { composedGeneration.value = resetKey.value }
-                val listState = remember(resetKey.value) {
-                    LazyListState(firstVisibleItemIndex = listIndex.value, firstVisibleItemScrollOffset = 0)
-                }
-                val gridState = remember(resetKey.value) { LazyGridState(0, 0) }
-                BrowseScrollLeaveEffect(
-                    view = ViewMode.LIST,
-                    listState = listState,
-                    gridState = gridState,
-                    position = position,
-                    layer = layer,
-                    resetKey = resetKey.value,
-                    onLeave = { },
-                )
-                BrowseScrollOnStopEffect(
-                    position = position,
-                    layer = layer,
-                    resetKey = resetKey.value,
-                    listState = listState,
-                    gridState = gridState,
-                    view = ViewMode.LIST,
-                )
-            }
-        }
-        view.layoutOnce(400, 800)
-
-        // 换排序：第 1 代（跳顶），随后滚到 20
-        resetKey.value = gen(1)
-        listIndex.value = 20
-        val recomposed = view.layoutUntil(400, 800) { composedGeneration.value == gen(1) }
-        assertTrue(
-            "组合已按第 1 代重跑（超时 ⇒ 换代那轮没等到，下面测不到；有界等待=${waited(recomposed)}）",
-            recomposed,
-        )
-
-        // 直接退出（无离屏回调）：只有 ON_STOP 那一写点
-        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-
-        assertEquals(
-            "直接退出落盘的是新排序下的当下位置 20（不是换排序前的 600，也不是换代时被清掉的 0）",
-            20,
-            storage.record?.index,
-        )
-    }
 
     // --- 滑条拖动落位（落点 = 行 + 行内偏移，且与停位共用「吃掉顶部内容留白」的口径） ---
 

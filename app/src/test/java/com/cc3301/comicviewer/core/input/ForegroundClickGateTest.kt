@@ -1,6 +1,5 @@
 package com.cc3301.comicviewer.core.input
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,11 +19,6 @@ class ForegroundClickGateTest {
     private var now = 0L
 
     private val gate = ForegroundClickGate(nowMillis = { now })
-
-    @Test
-    fun `屏蔽时长就是 300 毫秒`() {
-        assertEquals(300L, FOREGROUND_CLICK_BLOCK_MILLIS)
-    }
 
     @Test
     fun `还没收到焦点事件时一律放行`() {

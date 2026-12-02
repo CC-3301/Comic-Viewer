@@ -40,16 +40,14 @@ class PullRefreshGestureTest {
             "滚轮之后抬起也不能触发刷新",
             g.handle(PullInput.Up).none { it is PullEffect.Trigger },
         )
-    }
 
-    @Test
-    fun `滚轮混在拖拽中间不改变已累计的位移`() {
-        val g = gesture()
-        g.handle(PullInput.Down(y = 0f))
-        g.pullDown(totalPx = 40f, steps = 4) // 已越过斜率、位移 40px
-        val before = g.offsetPx
-        repeat(5) { g.handle(PullInput.Scroll) }
-        assertEquals("滚轮不得推动指示器", before, g.offsetPx, 0f)
+        // 拖拽中途混进滚轮：同样不得推动指示器
+        val dragged = gesture()
+        dragged.handle(PullInput.Down(y = 0f))
+        dragged.pullDown(totalPx = 40f, steps = 4) // 已越过斜率、位移 40px
+        val before = dragged.offsetPx
+        repeat(5) { dragged.handle(PullInput.Scroll) }
+        assertEquals("滚轮不得推动指示器", before, dragged.offsetPx, 0f)
     }
 
     // ---------- 触发判定 ----------

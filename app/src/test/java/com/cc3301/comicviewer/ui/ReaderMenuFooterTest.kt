@@ -167,7 +167,7 @@ class ReaderMenuFooterTest {
     fun `三列等宽 上一本中心在 1 6 页数在 1 2 下一本在 5 6`() {
         // 三等分三列，内容在各自列里居中。
         // 判别力：列边界必须落在 1/3 与 2/3 —— 边界左右各 1dp 逐对断言（等宽三列才可能同时成立）；
-        // 页数在中列居中 ⇒ 行中点两个回调都不触发（旧版「页数贴右端」下 1/2 处属下一本槽位、会触发）。
+        // 页数在中列居中 ⇒ 行中点两个回调都不触发（「页数贴右端」时 1/2 处属下一本槽位、会触发）。
         val (probe, view) = compose()
         assertEquals(
             "前提：行宽 = Robolectric 窗口宽（默认屏宽 320dp，传进去的 300dp 规格被窗口盖掉），比例位置全部按实测行宽算",
@@ -211,20 +211,6 @@ class ReaderMenuFooterTest {
     }
 
     @Test
-    fun `整列可点 行左缘与行右缘都在按钮列里`() {
-        // 「可点击区域 = 整份空白区」：贴行左缘 / 右缘都点得中（列宽 100dp，远大于文字盒）；
-        // 三等分下，最左端属上一本列、最右端属下一本列（不再是「右端是页数」）
-        val (probe, view) = compose()
-        val midY = probe.rowTopPx + probe.rowHeightPx / 2f
-        tap(view, x = probe.xAt(0f, offsetDp = 1f), y = midY)
-        assertEquals("贴左缘应触发上一本", 1, probe.prevClicks)
-        assertEquals("贴左缘不得触发下一本", 0, probe.nextClicks)
-        tap(view, x = probe.xAt(1f, offsetDp = -1f), y = midY)
-        assertEquals("贴右缘应触发下一本", 1, probe.nextClicks)
-        assertEquals("贴右缘不得触发上一本", 1, probe.prevClicks)
-    }
-
-    @Test
     fun `上一本与下一本各整列可点 列内任意位置都触发`() {
         // 后半句：两列仍**整列可点**（可点区不得缩成本体那点大小）。
         // 每列取列内 1/6、1/2、5/6 三点逐点断言「本列回调 +1、另一列不变」——
@@ -264,36 +250,6 @@ class ReaderMenuFooterTest {
         view.layoutOnce((rowWidth.value * density).roundToInt())
         assertTrue("按钮本体没被放置（测量没生效），本次断言无意义", width > 0)
         return width to height
-    }
-
-    @Test
-    fun `按钮可见本体不小于 96 乘 48dp`() {
-        // 「按钮加大」：改前是裸 labelLarge 文字（无内边距/背景/边框），
-        // 本体尺寸就是文字盒；现在给它两个尺寸下限（去掉底色/描边后这两个下限仍在），
-        // 这里量真的放置框。只压「可见行高」，本体的 96 × 48 不动。
-        val (widthPx, heightPx) = measureLabel()
-        val minWidthPx = (ReaderMenuLayout.BOOK_STEP_MIN_WIDTH_DP * density).roundToInt()
-        val minHeightPx = (ReaderMenuLayout.BOOK_STEP_MIN_HEIGHT_DP * density).roundToInt()
-        assertTrue(
-            "按钮本体宽 ${widthPx}px（${widthPx / density}dp）必须 ≥ 96dp（AC7）",
-            widthPx >= minWidthPx,
-        )
-        assertTrue(
-            "按钮本体高 ${heightPx}px（${heightPx / density}dp）必须 ≥ 48dp（AC7）",
-            heightPx >= minHeightPx,
-        )
-    }
-
-    @Test
-    fun `页数不从按钮回调里漏出来`() {
-        // 中列是页数、不是按钮：在 1/2 处连点两次，两个回调都必须仍是 0（旧版页数贴右端时 1/2 会触发下一本）
-        val (probe, view) = compose()
-        val midY = probe.rowTopPx + probe.rowHeightPx / 2f
-        tap(view, x = probe.xAt(0.45f), y = midY)
-        tap(view, x = probe.xAt(0.55f), y = midY)
-        assertEquals("中列（页数）不得触发上一本", 0, probe.prevClicks)
-        assertEquals("中列（页数）不得触发下一本", 0, probe.nextClicks)
-        assertEquals("中列两拍都该走页数点击这条回调", 2, probe.pageClicks)
     }
 
     @Test

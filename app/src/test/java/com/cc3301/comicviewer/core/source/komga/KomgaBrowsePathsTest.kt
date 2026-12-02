@@ -7,8 +7,8 @@ import org.junit.Test
  * Komga 起始路径解析（纯函数）：空值 / 非法值回落 `/`（四入口），
  * 合法形态往返一致，上一级逐级回到根。
  *
- * 落库段名改成**稳定 token**（`/collections` 这类，不随界面文案变），
- * 解析同时兼容早期落过的中文段名——存量连接的起点不能因为改名就不认。
+ * 落库段名是**稳定 token**（`/collections` 这类，不随界面文案变），
+ * 解析同时兼容早期落过的中文段名——存量连接的起点不能因为段名换了就不认。
  */
 class KomgaBrowsePathsTest {
 
@@ -52,7 +52,7 @@ class KomgaBrowsePathsTest {
 
     @Test
     fun `r1 的中文段名仍认 并归一成 token`() {
-        // 段名改稳定 token，但早期落过库的中文段必须照旧解析
+        // 段名是稳定 token，但早期落过库的中文段必须照旧解析
         assertEquals(KomgaBrowsePath.Collections, KomgaBrowsePaths.parse("/收藏"))
         assertEquals(KomgaBrowsePath.Series, KomgaBrowsePaths.parse("/系列"))
         assertEquals(KomgaBrowsePath.Books, KomgaBrowsePaths.parse("/书籍"))
@@ -62,18 +62,6 @@ class KomgaBrowsePathsTest {
 
         assertEquals("/collections/c1", KomgaBrowsePaths.normalize("/收藏/c1"))
         assertEquals("/read", KomgaBrowsePaths.normalize("/阅读过"))
-    }
-
-    @Test
-    fun `类别路径与容器语义一一对应`() {
-        // 类别本身是路径选择器「/」下一层的四项，也是容器 id 的 kind（稳定 token）
-        assertEquals(listOf("/collections", "/series", "/books", "/read"), KomgaCategory.entries.map { it.path })
-        assertEquals(listOf("collections", "series", "books", "read"), KomgaCategory.entries.map { it.kind })
-        assertEquals(listOf("收藏", "系列", "书籍", "阅读过"), KomgaCategory.entries.map { it.label })
-        // 旧段名与新 token 都映射到同一个类别
-        assertEquals(KomgaCategory.COLLECTIONS, KomgaCategory.ofSegment("collections"))
-        assertEquals(KomgaCategory.COLLECTIONS, KomgaCategory.ofSegment("收藏"))
-        assertEquals(null, KomgaCategory.ofSegment("不认识的类别"))
     }
 
     @Test

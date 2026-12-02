@@ -11,32 +11,33 @@ import org.junit.Test
 class SmbPathsTest {
 
     @Test
-    fun `规范化补前导斜杠 折叠重复 去末尾斜杠`() {
-        assertEquals("/", SmbPaths.normalize(""))
-        assertEquals("/", SmbPaths.normalize("/"))
-        assertEquals("/a/b", SmbPaths.normalize("a/b"))
-        assertEquals("/a/b", SmbPaths.normalize("//a//b//"))
-        assertEquals("/a/b", SmbPaths.normalize("./a/./b"))
+    fun `路径规范化 子父 与包含判定 共用表`() {
+        // normalize：补前导斜杠、折叠重复、去末尾斜杠、去 `.` 段
+        listOf(
+            "" to "/",
+            "/" to "/",
+            "a/b" to "/a/b",
+            "//a//b//" to "/a/b",
+            "./a/./b" to "/a/b",
+        ).forEach { (input, expected) ->
+            assertEquals("normalize($input)", expected, SmbPaths.normalize(input))
+        }
+        // SMB 额外一条：反斜杠按分隔符处理
         assertEquals("/a/b", SmbPaths.normalize("a\\b"))
-    }
 
-    @Test
-    fun `含上跳段直接拒绝 防止越出共享根`() {
-        assertThrows(IllegalArgumentException::class.java) { SmbPaths.normalize("/a/../b") }
-        assertThrows(IllegalArgumentException::class.java) { SmbPaths.normalize("..") }
-    }
+        // 含上跳段直接拒绝，防止越出共享根
+        listOf("/a/../b", "..").forEach { path ->
+            assertThrows(IllegalArgumentException::class.java) { SmbPaths.normalize(path) }
+        }
 
-    @Test
-    fun `子路径与父路径`() {
+        // 子路径与父路径
         assertEquals("/a/b", SmbPaths.child("/a", "b"))
         assertEquals("/x", SmbPaths.child("/", "x"))
         assertEquals("/", SmbPaths.parent("/a"))
         assertEquals("/a", SmbPaths.parent("/a/b"))
         assertNull(SmbPaths.parent("/"))
-    }
 
-    @Test
-    fun `包含判定按段比较 不按字符前缀`() {
+        // 包含判定按段比较，不按字符前缀
         assertTrue(SmbPaths.isWithin("/", "/ab/c"))
         assertTrue(SmbPaths.isWithin("/a", "/a"))
         assertTrue(SmbPaths.isWithin("/a", "/a/b"))
@@ -74,7 +75,7 @@ class SmbPathsTest {
                 )
             }
         }
-        // IPv6（含冒号）主机：id 前缀沿用旧写法（不加方括号），既有进度键不受影响；方括号只出现在表单地址
+        // IPv6（含冒号）主机：id 前缀不加方括号，既有进度键不受影响；方括号只出现在表单地址
         assertEquals("smb://fe80::1/comics", SmbPaths.idPrefix("fe80::1", "comics", 445))
         assertEquals("smb://fe80::1:1445/comics", SmbPaths.idPrefix("fe80::1", "comics", 1445))
     }
