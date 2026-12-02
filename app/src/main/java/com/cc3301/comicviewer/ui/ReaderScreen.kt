@@ -115,14 +115,14 @@ import com.cc3301.comicviewer.core.view.ReaderFocusProbe
 import com.cc3301.comicviewer.core.view.ReaderPageFirstAppearance
 import com.cc3301.comicviewer.core.view.ReaderScrollAnchor
 import com.cc3301.comicviewer.core.view.ReaderViewportPosition
+import com.cc3301.comicviewer.core.view.pageAspectOf
 import com.cc3301.comicviewer.core.view.pageDisplayHeightDp
 import com.cc3301.comicviewer.ui.nav.NavTransitionTimeline
 import com.cc3301.comicviewer.ui.session.LocalOpenBookRequests
 import com.cc3301.comicviewer.ui.session.LocalSessionState
 import com.cc3301.comicviewer.core.view.pageDecodeWidthPx
 import com.cc3301.comicviewer.core.view.readerScrollAnchor
-import com.cc3301.comicviewer.core.view.readerRestoreOffsetPx
-import com.cc3301.comicviewer.core.view.readerRestorePage
+import com.cc3301.comicviewer.core.view.readerLanding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -846,32 +846,32 @@ private fun ReaderSessionBody(
     /** 页容器宽（dp）：页高按比例折算时的分子 */
     val pageWidthDp = with(density) { containerWidthPx.toDp().value }
 
-    // 恢复位置：页号与页内偏移都取自记住的位置，页高按**记住的页比例**推出来——与未解码页的占位高
-    // 同一个函数（[pageDisplayHeightDp]）、同一份比例来源（`ReaderSessionState.pageAspect`），
+    // 恢复位置：首帧落在哪一页、页内偏移多少像素，都由 [readerLanding] 一处折出来（spec §重建后的位置恢复）。
+    // 页高按**记住的页比例**推——与未解码页的占位高同一份比例来源（`ReaderSessionState.pageAspect`），
     // 首帧的页高与偏移因此互相吻合：不必先落页首再滚一次，也就没有中间帧。
-    // 页头那一级在这里还取不到（首屏准备里才读页头），恢复首帧按记住的比例摆。
     // 没有记住的位置时从入口页页首开始，且**不**读 LazyList 自己的像素保存态——那串像素是按离开那一刻的页高
     // 记的，套在占位页上会越界，把顶部页整页顶掉。
     val restoreAnchor = remember(bookId) { sessionState.scrollAnchor }
-    // 列表首帧落在哪一页：列表初值与首屏取页头的起点共用这一个值
-    val restorePage = readerRestorePage(restoreAnchor, startIndex)
-    val restorePageHeightPx = with(density) {
-        pageDisplayHeightDp(
-            containerWidthDp = pageWidthDp,
-            // 组合期还没读页头，页头那一级留空
-            pageAspect = null,
-            recentAspect = sessionState.pageAspect(restorePage),
-            viewportHeightDp = oneScreenHeightDp,
-        ).dp.roundToPx()
+    val landing = readerLanding(
+        anchor = restoreAnchor,
+        startIndex = startIndex,
+        widthDp = pageWidthDp,
+        viewportHeightDp = oneScreenHeightDp,
+        toPx = { with(density) { it.dp.roundToPx() } },
+    ) { index ->
+        // 组合期还没读页头，也还没有「最近画出的页」：首帧只剩锚点页记住的那一级
+        pageAspectOf(pageHeadAspect = null, rememberedAspect = sessionState.pageAspect(index), recentAspect = null)
     }
+    // 列表首帧落在哪一页：列表初值与首屏取页头的起点共用这一个值
+    val restorePage = landing.page
 
     // 换书必须重建这两处：否则 B 会沿用 A 的页位。保证机制 = 导航层每次打开某本书都换
     // 新 entry（`newReaderNavOptions()`），整棵子树随之重建；外层的 key(bookId) 是同一 destination 内书 id 再变
     // 时的兜底 —— 书 id 一变，本子树全部 remember（含页位、页边界表、按页缩放表、菜单）同样作废重建。
     val listState = remember(bookId) {
         LazyListState(
-            firstVisibleItemIndex = restorePage,
-            firstVisibleItemScrollOffset = readerRestoreOffsetPx(restoreAnchor, restorePageHeightPx),
+            firstVisibleItemIndex = landing.page,
+            firstVisibleItemScrollOffset = landing.offsetPx,
         )
     }
     val pagerState = rememberPagerState(initialPage = startIndex) { handle.pageCount }
@@ -948,10 +948,12 @@ private fun ReaderSessionBody(
         var index = from
         // 至少取到起点页：一屏高量成 0（布局首帧）时也不能空手放行
         while (index < handle.pageCount && (index == from || filledDp < oneScreenHeightDp)) {
+            // 页头先取到手：它在取值顺序里排第一，之后各级都从 [pageAspectOf] 一处给
+            val headAspect = ensurePageHeadAspect(index)
             filledDp += pageDisplayHeightDp(
                 containerWidthDp = pageWidthDp,
-                pageAspect = ensurePageHeadAspect(index),
-                recentAspect = sessionState.pageAspect(index) ?: latestPageAspect.aspect,
+                pageAspect = pageAspectOf(headAspect, sessionState.pageAspect(index), latestPageAspect.aspect),
+                recentAspect = null,
                 viewportHeightDp = oneScreenHeightDp,
             )
             index++
@@ -1535,10 +1537,13 @@ private fun ReaderSessionBody(
                             // 页文件自带的宽高（读图头得到）：取用时**优先于**下面那条最近比例，
                             // 首屏各页与跳页目标页都靠它按真实页高摆好再显示
                             headAspect = pageHeadAspects[index],
-                            // 未解码页的占位比例（仅条漫）：**这一页自己**记住的比例优先（重建后首帧就按它摆高），
-                            // 没画出来过才退回「这本书最近一次画出来的页」；两者都没有 = 一屏高。
-                            // 每页在首次组合时把它锁住（见 ReaderPage）。这里是普通读取，不建立订阅
-                            placeholderAspect = sessionState.pageAspect(index) ?: latestPageAspect.aspect,
+                            // 未解码页的占位比例（仅条漫）：取值顺序只有一处（[pageAspectOf]：页头 → 本页记住 → 最近画出），
+                            // 三级都没有 = 一屏高。每页在首次组合时把它锁住（见 ReaderPage）。这里是普通读取，不建立订阅
+                            placeholderAspect = pageAspectOf(
+                                pageHeadAspect = pageHeadAspects[index],
+                                rememberedAspect = sessionState.pageAspect(index),
+                                recentAspect = latestPageAspect.aspect,
+                            ),
                             // 页高退路的第三级：一屏高
                             screenHeightDp = oneScreenHeightDp,
                         ) { rect -> reportPageRect(index, rect) }
@@ -1786,8 +1791,8 @@ private fun ReaderPage(
      */
     headAspect: Float?,
     /**
-     * 未解码页的占位比例（宽 / 高）：**这一页自己**记住的比例优先，没有才用「这本书最近一次画出来的页」的；
-     * 两者都没有 = 一屏高（[screenHeightDp] 量不到才落固定占位高）。
+     * 未解码页的占位比例（宽 / 高）：取值顺序同 [pageAspectOf]（页头 → 本页记住 → 最近画出），
+     * 三级都没有 = 一屏高（[screenHeightDp] 量不到才落固定占位高）。
      * 每页只在**首次组合**时取一次并锁住，此后不随别的页变化。单页模式不参与滚动版式，调用点恒传 null。
      */
     placeholderAspect: Float?,
