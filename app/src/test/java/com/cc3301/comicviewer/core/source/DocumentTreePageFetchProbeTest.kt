@@ -73,7 +73,7 @@ class DocumentTreePageFetchProbeTest {
         )
         // 本层图片各自成书：这一条就是「图片书」那条路（页字节 = 直接读来源）
         val book = source.listEntries(null, SortMode.NAME).single()
-        val handle = source.openBook(book.id)
+        val handle = openedBook(source, book.id)
         handle.loadPage(0)
 
         val line = loadPageLines().last()
@@ -100,7 +100,7 @@ class DocumentTreePageFetchProbeTest {
             sourceType = SourceType.SMB,
         )
         val book = source.listEntries(null, SortMode.NAME).single()
-        val handle = source.openBook(book.id)
+        val handle = openedBook(source, book.id)
         handle.loadPage(0)
 
         assertEquals(

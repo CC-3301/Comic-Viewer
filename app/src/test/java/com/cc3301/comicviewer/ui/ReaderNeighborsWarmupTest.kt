@@ -1,6 +1,7 @@
 package com.cc3301.comicviewer.ui
 
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.BrowseEntry
 import com.cc3301.comicviewer.core.source.Neighbors
 import com.cc3301.comicviewer.core.source.ReadingProgress
@@ -73,7 +74,7 @@ class ReaderNeighborsWarmupTest {
             return emptyList()
         }
 
-        override suspend fun openBook(bookId: String): BookHandle {
+        override suspend fun openBook(bookId: String): BookOpenResult {
             calls += "openBook($bookId)"
             throw UnsupportedOperationException("本用例不开书")
         }

@@ -4,6 +4,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.cc3301.comicviewer.core.nav.LastRead
 import com.cc3301.comicviewer.core.source.BrowseEntry
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookLanding
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.BookOpening
 import com.cc3301.comicviewer.core.source.DocumentTreeSource
 import com.cc3301.comicviewer.core.source.FakeTreeBackend
@@ -11,7 +13,7 @@ import com.cc3301.comicviewer.core.source.InMemoryProgressStore
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.fakeDir
 import com.cc3301.comicviewer.core.source.fakeFile
-import com.cc3301.comicviewer.core.source.openBookAtLanding
+import com.cc3301.comicviewer.core.source.openedLanding
 import com.cc3301.comicviewer.ui.session.OpenBookRequests
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
@@ -104,7 +106,7 @@ class ReaderEntryLandingTest {
         @Volatile
         var openThread: Thread? = null
 
-        override suspend fun openBook(bookId: String): BookHandle {
+        override suspend fun openBook(bookId: String): BookOpenResult {
             openThread = Thread.currentThread()
             return delegate.openBook(bookId)
         }
@@ -167,7 +169,7 @@ class ReaderEntryLandingTest {
         // （旧断言「超时的那次不交句柄」在新形状下不成立：那份前置稍后仍会交付，已按新口径重写。）
         val src = source()
         store.write("root/a", 1, 2)
-        val opening = openBookAtLanding(src, "root/a", alwaysFirstPage = true)
+        val opening = openedLanding(src, "root/a", alwaysFirstPage = true)
         var ready: BookOpening? = null
         var navigated = false
         val gate = CompletableDeferred<Unit>()
@@ -203,7 +205,7 @@ class ReaderEntryLandingTest {
         store.write("root/a", 1, 2)
 
         openBookFromBrowser(session = session, connId = 7, source = src, entry = book("root/a")) { }
-        val opening = preloadReaderOpening(src, "root/a", alwaysFirstPage = true, targetWidthPx = 1080) { _, _, _ -> }
+        val opening = preloadReaderOpening(src, "root/a", alwaysFirstPage = true, targetWidthPx = 1080) { _, _, _ -> }!!
         // 前置到货入槽（入槽要带**这次请求**的世代号；世代号由点击那一刻的 begin 发）
         ServiceLocator.readerPrelude.put(
             7,
@@ -223,7 +225,7 @@ class ReaderEntryLandingTest {
             prelude = ServiceLocator.readerPrelude.take(7, "root/a"),
         )
 
-        assertSame("取到的句柄原样交给阅读页（不再重开一次）", opening, landed)
+        assertSame("取到的句柄原样交给阅读页（不再重开一次）", opening, (landed as BookLanding.Opened).opening)
         assertEquals("启动还原 / 抽屉「阅读器」读的就是这一条记录", LastRead(7, "root/a"), StartupStore.lastRead())
         assertEquals("落地不写进度：打开那一下写会让条在进档过渡里冒出来", 1, store.read("root/a")?.pageIndex)
     }
@@ -232,7 +234,7 @@ class ReaderEntryLandingTest {
     fun `被后一次点击顶替 只有后者生效`() = runTest {
         val src = source()
         openBookFromBrowser(session = session, connId = 7, source = src, entry = book("root/a")) { }
-        val a = preloadReaderOpening(src, "root/a", alwaysFirstPage = true, targetWidthPx = 1080) { _, _, _ -> }
+        val a = preloadReaderOpening(src, "root/a", alwaysFirstPage = true, targetWidthPx = 1080) { _, _, _ -> }!!
         ServiceLocator.readerPrelude.put(
             7,
             "root/a",
@@ -240,7 +242,7 @@ class ReaderEntryLandingTest {
             a,
         )
         openBookFromBrowser(session = session, connId = 7, source = src, entry = book("root/b")) { }
-        val b = preloadReaderOpening(src, "root/b", alwaysFirstPage = true, targetWidthPx = 1080) { _, _, _ -> }
+        val b = preloadReaderOpening(src, "root/b", alwaysFirstPage = true, targetWidthPx = 1080) { _, _, _ -> }!!
         ServiceLocator.readerPrelude.put(
             7,
             "root/b",
@@ -265,7 +267,7 @@ class ReaderEntryLandingTest {
 
         val landed = openAndLandReaderEntry(requests, src, connId = 7, bookId = "root/a", prelude = null)
 
-        assertEquals("兜底分支自己开书（前置没兑现）", 2, landed.handle.pageCount)
+        assertEquals("兜底分支自己开书（前置没兑现）", 2, (landed as BookLanding.Opened).opening.handle.pageCount)
         assertEquals(LastRead(7, "root/a"), StartupStore.lastRead())
         assertEquals("兜底进了阅读页也不写进度", 1, store.read("root/a")?.pageIndex)
     }
@@ -280,7 +282,7 @@ class ReaderEntryLandingTest {
         val openingStarted = CompletableDeferred<Unit>()
         val slowOpen = CompletableDeferred<Unit>()
         val slowA = object : Source by src {
-            override suspend fun openBook(bookId: String): BookHandle {
+            override suspend fun openBook(bookId: String): BookOpenResult {
                 if (bookId == "root/a") {
                     openingStarted.complete(Unit)
                     slowOpen.await()

@@ -14,6 +14,7 @@ import com.cc3301.comicviewer.core.source.ReadingProgress
 import com.cc3301.comicviewer.core.source.SortMode
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.SourceType
+import com.cc3301.comicviewer.core.source.openedBook
 import com.cc3301.comicviewer.core.source.progressForEntry
 import com.cc3301.comicviewer.core.source.webdav.ClassifyingWebDavTransport
 import com.cc3301.comicviewer.core.source.webdav.FakeWebDavTransport
@@ -144,7 +145,7 @@ class WebDavShelfTest {
         val children = src.listEntries(container.id, SortMode.NAME)
         assertEquals(listOf("第二部"), children.map { it.name })
         // 二级文件夹本身是一本书，从浏览列表可直接打开
-        assertEquals(1, src.openBook(children.single().id).pageCount)
+        assertEquals(1, openedBook(src, children.single().id).pageCount)
     }
 
     @Test
@@ -154,7 +155,7 @@ class WebDavShelfTest {
 
         assertEquals("webdav-http://nas:5006/dav/卷一", book.id)
         // 柜页点书会把柜里的 bookId 原样交给来源，前缀不对就取不到页
-        assertEquals(2, src.openBook(book.id).pageCount)
+        assertEquals(2, openedBook(src, book.id).pageCount)
     }
 
     // ---------- 多连接不混排（粒度 = 连接，spec 故事 44） ----------

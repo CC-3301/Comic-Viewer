@@ -1,9 +1,11 @@
 package com.cc3301.comicviewer.core.source.komga
 
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.InMemoryProgressStore
 import com.cc3301.comicviewer.core.source.SortMode
 import com.cc3301.comicviewer.core.source.SourceType
 import com.cc3301.comicviewer.core.source.isCompleted
+import com.cc3301.comicviewer.core.source.openedBook
 import com.cc3301.comicviewer.ui.BROWSE_PAGE_SIZE
 import com.cc3301.comicviewer.ui.BrowsePageLoader
 import com.cc3301.comicviewer.ui.RestoredScrollIndex
@@ -712,7 +714,7 @@ class KomgaSourceTest {
         assertEquals("orphan", KomgaIds.rawAnyBookId(prefix, entry.id))
 
         // 能进入（按 bookId 直取页列表，不依赖 seriesId）
-        assertEquals(1, src.openBook(entry.id).pageCount)
+        assertEquals(1, openedBook(src, entry.id).pageCount)
         // 能记录进度：本地键 = 条目 id，回传按 1 起
         src.writeProgress(entry.id, 0, 1)
         assertEquals(0, src.readProgress(entry.id)!!.pageIndex)
@@ -733,7 +735,7 @@ class KomgaSourceTest {
 
     @Test
     fun `打开书按页取图 页码越界报错 MIME 来自页信息`() = runBlocking<Unit> {
-        val handle = source().openBook(prefix + "/series/s1/book/b1")
+        val handle = openedBook(source(), prefix + "/series/s1/book/b1")
 
         assertEquals(2, handle.pageCount)
         assertEquals(prefix + "/series/s1/book/b1", handle.id)
@@ -748,7 +750,7 @@ class KomgaSourceTest {
         // 空书口径统一到四来源（契约见 [com.cc3301.comicviewer.core.source.Source.openBook]）：
         // 书在册、服务器也回了页列表，但列表是空的 → 0 页句柄，界面据此显示中文空态；
         // 不用「未登记的 id」验这条：设备上那是 404 → 传输层异常（HttpKomgaApi.bookPages），只有 fake 才表现为空列表。
-        assertEquals(0, source().openBook(prefix + "/series/s2/book/b-empty").pageCount)
+        assertEquals(0, openedBook(source(), prefix + "/series/s2/book/b-empty").pageCount)
     }
 
     @Test
@@ -1091,7 +1093,7 @@ class KomgaSourceTest {
         val src = KomgaSource(api = fake, config = config, progressStore = store)
         val bookId = prefix + "/series/s1/book/b1"
         // 打开书先记录页数（2 页），服务器说读到第 2 页且未读完
-        src.openBook(bookId)
+        openedBook(src, bookId)
         fake.setServerProgress("b1", page = 2)
 
         val progress = src.readProgress(bookId)!!
@@ -1106,7 +1108,7 @@ class KomgaSourceTest {
         val fake = api()
         val src = source(fake)
         val bookId = prefix + "/series/s1/book/b1"
-        src.openBook(bookId)   // 2 页
+        openedBook(src, bookId)   // 2 页
         fake.setServerProgress("b1", page = 2, completed = true)
 
         val progress = src.readProgress(bookId)!!
@@ -1143,7 +1145,7 @@ class KomgaSourceTest {
         val store = InMemoryProgressStore()
         val src = KomgaSource(api = fake, config = config, progressStore = store)
         val bookId = prefix + "/series/s1/book/b1"
-        src.openBook(bookId)   // 10 页（fixture 里 b1 两页，这里用 b10 更明确）
+        openedBook(src, bookId)   // 10 页（fixture 里 b1 两页，这里用 b10 更明确）
         val tenPageBook = prefix + "/series/s1/book/b10"
         fake.setServerProgress("b10", page = 2)
         store.write(tenPageBook, pageIndex = 8, totalPages = 10)
@@ -1232,9 +1234,11 @@ class KomgaSourceTest {
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking { src.listEntries("http://other/series/s1", SortMode.NAME) }
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            runBlocking { src.openBook("http://other/series/s1/book/b1") }
-        }
+        assertEquals(
+            "id 形状不对 ⇒ NotABook（不是异常）",
+            BookOpenResult.NotABook,
+            src.openBook("http://other/series/s1/book/b1"),
+        )
     }
 
     @Test

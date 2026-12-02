@@ -130,8 +130,8 @@ internal fun connectionVanished(connectionIds: List<Long>?, connId: Long): Boole
  * 装配失败**按类型消费**（不再靠字符串）：[SourceAssemblyFailure] 的三条出路
  * （`ConfigCorrupt` / `CredentialReentry` / `InvalidConfig`）是装配模块当场构造的**面向用户**文案，
  * 不需要兜底——兜底串「连接配置不可用」反而更模糊：三件事的用户动作各不相同（重新添加 / 重填凭据 / 改某一项），
- * 文案已经把动作写清楚了。其余异常（包括**不属于**这三条出路的 `IllegalArgumentException`，
- * 如 `Source.openBook` 的「不是一本书」标记）走原顺序 `message ?: 兜底串`。
+ * 文案已经把动作写清楚了。其余异常（包括**不属于**这三条出路的 `IllegalArgumentException`）
+ * 走原顺序 `message ?: 兜底串`。
  */
 internal fun sourceFailureMessage(failure: Throwable): String = when (failure) {
     is SourceAssemblyFailure -> failure.message.orEmpty()

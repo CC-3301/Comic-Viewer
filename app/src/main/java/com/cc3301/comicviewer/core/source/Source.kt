@@ -84,6 +84,27 @@ interface BookHandle {
 }
 
 /**
+ * 打开一本书的结果（四来源一致，见 SPEC「空书怎么算」）。
+ *
+ * 三种结果各有判据，调用方按类型分岔，不再靠异常类型猜：
+ * - [Opened]：这本书，页数以句柄为准；
+ * - [EmptyBook]：书存在、一页都没有（压缩包内没有图片、Komga 返回空页列表），界面给中文空态；
+ * - [NotABook]：不是一本书（id 形状/前缀不对、越界引用、目录本层没有图片）。
+ *
+ * 断链、超时等暂时性故障不属于这三种，照旧抛出。
+ */
+sealed interface BookOpenResult {
+    /** 这本书：页数以 [BookHandle.pageCount] 为准（可能 0 页） */
+    data class Opened(val handle: BookHandle) : BookOpenResult
+
+    /** 书存在、一页都没有：句柄页数为 0，界面据此显示中文空态 */
+    data class EmptyBook(val handle: BookHandle) : BookOpenResult
+
+    /** 不是一本书：启动还原据此回落浏览层，阅读器给固定提示 */
+    data object NotABook : BookOpenResult
+}
+
+/**
  * 浏览一页的结果：[hasNext] = 后面还有没取回的条目。
  * 与 [KomgaPageResult] 同一形状，但住在本层：界面只认 [Source]，不依赖具体来源的分页 DTO。
  */
@@ -160,14 +181,15 @@ interface Source {
     val maxPageSize: Int get() = Int.MAX_VALUE
 
     /**
-     * 打开一本书。
+     * 打开一本书，结果见 [BookOpenResult]：书 → [BookOpenResult.Opened]；
+     * 书存在但一页都没有（压缩包内没有图片、Komga 返回空页列表）→ [BookOpenResult.EmptyBook]，
+     * 界面据此显示中文空态（`ReaderScreen` 的「此书没有可显示的页面」），而不是一直转圈；
+     * 不是一本书（id 形状/前缀不对、越界引用、目录本层没有图片——只含子目录 / 只含压缩包 / 空目录）
+     * → [BookOpenResult.NotABook]。
      *
-     * **空书口径（四来源一致）**：书存在但**一页都没有**（压缩包内没有图片、Komga 返回空页列表）时返回
-     * `pageCount == 0` 的句柄，界面据此显示中文空态（`ReaderScreen` 的「此书没有可显示的页面」），而不是一直转圈；
-     * 抛 [IllegalArgumentException] 只留给**不是一本书**的输入（id 形状不对、越界引用、目录本层没有图片
-     * ——只含子目录 / 只含压缩包 / 空目录），判据见 [isNotABook]。
+     * 断链、超时等暂时性故障照旧抛出，不算这三种。
      */
-    suspend fun openBook(bookId: String): BookHandle
+    suspend fun openBook(bookId: String): BookOpenResult
 
     /** 未读过返回 null */
     suspend fun readProgress(bookId: String): ReadingProgress?
@@ -294,18 +316,6 @@ interface Source {
     fun close() {}
 }
 
-/**
- * 「不是一本书」的判据（**只有这一处**）：[Source.openBook] 用 [IllegalArgumentException] 表达这个失败。
- *
- * 两个消费者共用它，不再各自写类型判断：界面侧据此脱敏成中文提示（`readerOpenErrorMessage`），
- * 启动还原侧据此回落到浏览层（`resolveStartupRead`）。将来若要区分「id 形状不对」与「不是书」
- * （[Source.openBook] 目前把两者并列），只改这里。
- *
- * 注意：**其余任何失败都不算「不是书」**——断链/超时（`TransportFailure`、`SourceReadTimeoutException`）是暂时性故障，
- * 各处的处理只能是重试/冒泡，不能当成「这本不存在了」。
- */
-internal fun isNotABook(t: Throwable): Boolean = t is IllegalArgumentException
-
 /** 相邻书引用 */
 data class Neighbors(val prev: String?, val next: String?)
 
@@ -332,6 +342,19 @@ fun openStartIndex(progress: ReadingProgress?, alwaysFirstPage: Boolean, pageCou
 data class BookOpening(val handle: BookHandle, val startIndex: Int)
 
 /**
+ * [openBookAtLanding] 的结果：不是一本书时没有落点可给。
+ *
+ * 空书与「这本书」在这一层不分岔：页数以句柄为准，阅读器按 `pageCount == 0` 显示中文空态。
+ */
+sealed interface BookLanding {
+    /** 这本书的句柄与落点 */
+    data class Opened(val opening: BookOpening) : BookLanding
+
+    /** 不是一本书：阅读器给固定提示 */
+    data object NotABook : BookLanding
+}
+
+/**
  * 打开一本书并定好落点，**不写进度**。落点只由**这本书自己**的进度与当前开关值决定——
  * 换书（菜单上/下一本、跨书确认条）时上一本读到第几页一律不参与，因此 A→B→A 各自回到自己的页位；
  * 开关开启 = 第 1 页。
@@ -340,7 +363,11 @@ data class BookOpening(val handle: BookHandle, val startIndex: Int)
  * 先开书、再等首批解码的这段时间里用户可能改点另一本 / 返回 / 切走（= 取消，书没被打开），
  * 打开那一刻若写进度，「点了又取消」就会把这本书记成读过（浏览页上因此平白出现进度条）。
  */
-suspend fun openBookAtLanding(source: Source, bookId: String, alwaysFirstPage: Boolean): BookOpening {
-    val handle = source.openBook(bookId)
-    return BookOpening(handle, openStartIndex(source.readProgress(bookId), alwaysFirstPage, handle.pageCount))
+suspend fun openBookAtLanding(source: Source, bookId: String, alwaysFirstPage: Boolean): BookLanding {
+    val handle = when (val result = source.openBook(bookId)) {
+        is BookOpenResult.Opened -> result.handle
+        is BookOpenResult.EmptyBook -> result.handle
+        BookOpenResult.NotABook -> return BookLanding.NotABook
+    }
+    return BookLanding.Opened(BookOpening(handle, openStartIndex(source.readProgress(bookId), alwaysFirstPage, handle.pageCount)))
 }

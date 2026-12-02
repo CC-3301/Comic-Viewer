@@ -96,9 +96,9 @@ import com.cc3301.comicviewer.core.reader.ZoomGeometry
 import com.cc3301.comicviewer.core.reader.ZoomState
 import com.cc3301.comicviewer.core.reader.wheelSurface
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookLanding
 import com.cc3301.comicviewer.core.source.PerfTiming
 import com.cc3301.comicviewer.core.source.Source
-import com.cc3301.comicviewer.core.source.isNotABook
 import com.cc3301.comicviewer.core.touch.TapIntent
 import com.cc3301.comicviewer.core.touch.VisiblePage
 import com.cc3301.comicviewer.core.touch.WebtoonJumpPin
@@ -367,22 +367,18 @@ internal suspend fun warmNeighborsQuietly(source: Source, bookId: String) {
 }
 
 /**
- * 阅读器打开失败的界面文案（由 [ReaderOpenErrorTest] 锁定）：
+ * 阅读器打开失败的界面文案（由 [ReaderOpenErrorTest] 锁定）：沿用异常自带的中文 message
+ * （`SourceReadTimeoutException` 就是设计成可直接展示的），无 message 时退回「打开失败」。
  *
- * 「不是一本书」这类失败带**实现细节**——异常文本形如「不是一本书：<本机绝对路径>」/「无效或越界引用：<id>」，
- * 一旦原样展示，用户看到的是自己的磁盘路径和一句无行动含义的话。因此它们统一换成中文提示（含下一步：返回上一页）；
- * 其余失败沿用异常自带的中文 message（`SourceReadTimeoutException` 就是设计成可直接展示的），
- * 无 message 时退回「打开失败」。
- *
- * 「是不是不是一本书」这个判据只有一处：[isNotABook]（启动还原侧 `resolveStartupRead` 用同一个判据决定回落）。
+ * 「不是一本书」不走这里：它是打开书的结果类型（[BookLanding.NotABook]），显示固定提示
+ * [NOT_READABLE_HINT]——异常原文与路径因此不会进界面。
  * 启动还原那条路的同类问题已在导航层拦掉（见 `resolveStartupRead`）：这里兑的是其余入口
  * （抽屉「阅读器」、浏览列表里的陈旧行、菜单换书）。
  */
-internal fun readerOpenErrorMessage(t: Throwable): String =
-    if (isNotABook(t)) NOT_READABLE_HINT else t.message ?: "打开失败"
+internal fun readerOpenErrorMessage(t: Throwable): String = t.message ?: "打开失败"
 
 /** 不是一本书时的中文提示（带下一步）：不出现异常原文、绝对路径或 id */
-private const val NOT_READABLE_HINT = "这本书已不是一个可读的书（目录结构可能已变化）；返回上一页可继续浏览"
+internal const val NOT_READABLE_HINT = "这本书已不是一个可读的书（目录结构可能已变化）；返回上一页可继续浏览"
 
 /** 页就绪后整屏内容的淡入时长（毫秒）：**150ms** */
 private const val CONTENT_FADE_MILLIS: Int = 150
@@ -651,7 +647,8 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
     // （≤1.5s，与前置闸门同一个上限；没有在飞的前置则立即不等），等的过程中本页仍是主题背景色纯色、
     // 不显示加载指示；到点/没有前置就走兜底分支自己开书。落地仍只发生在本页在屏幕上时
     // （阅读页离开/换书 → 本效果取消，不落地）——这就是「取消不导航」在新形状下的对应。
-    // 打开失败照旧显示失败提示与重试；落地写失败在那一处被吞掉，不影响打开。
+    // 不是一本书给固定提示，其余打开失败照旧显示失败提示与重试；
+    // 落地写失败在那一处被吞掉，不影响打开。
     LaunchedEffect(bookId, reloadTick) {
         // 取前置（拿不到就退役这次打开、本页自己开书）→ 开书 → 落地，
         // 全在 [openReaderForLanding] 这一次调用里（票号、判据读取、与阅读中节流写的关系都在那一处）。
@@ -666,7 +663,13 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
                 taken = prelude,
             )
         }.fold(
-            onSuccess = { loaded = it },
+            onSuccess = { landing ->
+                when (landing) {
+                    is BookLanding.Opened -> loaded = landing.opening
+                    // 不是一本书：固定提示（与其余打开失败同一块失败界面）。不显示路径/id
+                    BookLanding.NotABook -> error = NOT_READABLE_HINT
+                }
+            },
             onFailure = { error = readerOpenErrorMessage(it) },
         )
     }

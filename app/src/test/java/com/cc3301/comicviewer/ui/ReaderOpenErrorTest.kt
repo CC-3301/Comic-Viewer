@@ -7,29 +7,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 阅读器打开失败的界面文案（接缝 = [readerOpenErrorMessage]）。
+ * 阅读器打开失败的界面文案（接缝 = [readerOpenErrorMessage] 与 [NOT_READABLE_HINT]）。
  *
- * 「不是一本书：<本机绝对路径>」这类异常文本带实现细节：直接展示会让用户看到自己的磁盘路径和一句没有行动含义的话。
- * 本文件钉住「这类失败一律换成中文提示」，以及「超时提示（设计成可直接展示）原样透传、不被这次收口改掉」。
+ * 「不是一本书」不再是异常：来源按结果类型交回（`BookLanding.NotABook`），阅读页显示固定提示
+ * [NOT_READABLE_HINT]——异常原文与本机绝对路径因此不会进界面。
+ * 本文件钉住这条提示的内容规则，以及「其余失败沿用异常自带的中文 message」。
  */
 class ReaderOpenErrorTest {
 
     @Test
-    fun `不是一本书：不显示异常原文与本机绝对路径`() {
-        val raw = "不是一本书：C:\\Users\\Administrator\\Comics\\A"
-
-        val shown = readerOpenErrorMessage(IllegalArgumentException(raw))
-
-        assertFalse("绝对路径绝不能出现在界面上：$shown", shown.contains("C:\\"))
-        assertFalse("异常原文也不出现：$shown", shown.contains("不是一本书"))
-        assertTrue("给中文提示 + 下一步：$shown", shown.contains("返回上一页"))
+    fun `不是一本书的固定提示不出现异常原文与本机绝对路径`() {
+        assertFalse("绝对路径绝不能出现在界面上：$NOT_READABLE_HINT", NOT_READABLE_HINT.contains("C:\\"))
+        assertFalse("异常原文也不出现：$NOT_READABLE_HINT", NOT_READABLE_HINT.contains("不是一本书"))
+        assertTrue("给中文提示 + 下一步：$NOT_READABLE_HINT", NOT_READABLE_HINT.contains("返回上一页"))
     }
 
     @Test
-    fun `越界或已删除的引用同样不显示引用本身`() {
-        val shown = readerOpenErrorMessage(IllegalArgumentException("无效或越界引用：content://com.android.externalstorage.documents/tree/x"))
+    fun `越界或已删除的引用同样不出现在固定提示里`() {
+        assertFalse(
+            "引用原文不出现：$NOT_READABLE_HINT",
+            NOT_READABLE_HINT.contains("content://"),
+        )
+    }
 
-        assertFalse("引用原文不出现：$shown", shown.contains("content://"))
+    @Test
+    fun `IllegalArgumentException 不再被当成不是一本书：沿用异常自身的 message`() {
+        // 判据从异常类型搬进打开结果：装配失败等仍继承 IAE，界面照旧显示它们自己的中文文案
+        val assembly = IllegalArgumentException("连接配置不可用：端口非法")
+
+        assertEquals(assembly.message, readerOpenErrorMessage(assembly))
     }
 
     @Test
