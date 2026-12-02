@@ -2,12 +2,14 @@ package com.cc3301.comicviewer.ui.nav
 
 import com.cc3301.comicviewer.ui.Routes
 import com.cc3301.comicviewer.ui.ServiceLocator
+import com.cc3301.comicviewer.ui.StartupStore
 import com.cc3301.comicviewer.ui.navHostWith
 import com.cc3301.comicviewer.ui.testSessionState
 
 import androidx.navigation.NavHostController
 import androidx.test.core.app.ApplicationProvider
 import com.cc3301.comicviewer.core.nav.BrowseLocation
+import com.cc3301.comicviewer.core.nav.LastBrowsing
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -17,13 +19,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 启动落地「落浏览层」那一支：压首页与压浏览链**同一帧里同步压完**（[landStartupBrowserLayer]）。
+ * 启动落地「落浏览层」那一支：压首页与压浏览链**同一帧里同步压完**（[BrowseNavigation.landStartupBrowser]）。
  *
  * 判据是什么（设备「重启闪首页」的根因）：两跳之间一旦挂起（中间夹着一次落盘快照的挂起读），
  * 主线程就在那个窗口里让出一次 —— 首页于是被组合出一帧（打点判据：诊断日志里出现 `nav route route=home`）。
  *
  * 形状与顺序：落地后栈底是首页、浏览链逐层压在其上，浏览历史是这条链的镜像。
- * 判别力：把 [landStartupBrowserLayer] 改成「先压首页、挂起一下、再压链」，本用例即红。
+ * 判别力：把 [BrowseNavigation.landStartupBrowser] 改成「先压首页、挂起一下、再压链」，本用例即红。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -46,6 +48,8 @@ class StartupBrowserLandingTest {
     fun setUp() {
         ServiceLocator.init(ApplicationProvider.getApplicationContext())
         history.clear()
+        // 落盘路径就是本次要重建的那条：模块按它整条重建（与生产同一条判据）
+        StartupStore.recordBrowsingPath(path)
         nav = navHostWith(listOf(Routes.HOME, Routes.STARTUP, Routes.BROWSER))
         // 启动落地开始那一刻的栈：中转页在顶（生产里 STARTUP 就是 startDestination）
         nav.navigate(Routes.STARTUP)
@@ -54,6 +58,7 @@ class StartupBrowserLandingTest {
     @After
     fun tearDown() {
         history.clear()
+        StartupStore.clearBrowsing()
     }
 
     /** 回退栈上的路由 pattern（栈底那个图节点 `root` 不算一层；与 `BrowserBackStackSyncTest` 的层数取法同口径） */
@@ -66,7 +71,7 @@ class StartupBrowserLandingTest {
      */
     @Test
     fun `落地后 首页在最底 浏览链逐层压在其上`() {
-        landStartupBrowserLayer(nav, history, path)
+        BrowseNavigation(nav, history).landStartupBrowser(LastBrowsing(connId = 7, containerId = "dir-sub"))
 
         assertEquals(listOf(Routes.HOME, Routes.BROWSER, Routes.BROWSER), stackRoutes())
         assertEquals("返回时栈顶已是浏览链最深层（没有中间帧）", Routes.BROWSER, nav.currentDestination?.route)

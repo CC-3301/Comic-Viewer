@@ -51,7 +51,6 @@ import androidx.navigation.NavHostController
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
 import com.cc3301.comicviewer.core.input.WheelHandler
 import com.cc3301.comicviewer.core.input.WheelSurface
-import com.cc3301.comicviewer.core.nav.BrowseHistory
 import com.cc3301.comicviewer.core.nav.BrowseLocation
 import com.cc3301.comicviewer.core.sort.SortDirection
 import com.cc3301.comicviewer.core.source.BrowseEntry
@@ -62,14 +61,9 @@ import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.TopLevelListing
 import com.cc3301.comicviewer.core.source.SourceType
 import com.cc3301.comicviewer.core.source.progressForEntry
+import com.cc3301.comicviewer.ui.nav.BrowseNavigation
 import com.cc3301.comicviewer.ui.nav.NavEvent
-import com.cc3301.comicviewer.ui.nav.browseBackInterception
 import com.cc3301.comicviewer.ui.nav.browseJumpTargets
-import com.cc3301.comicviewer.ui.nav.browseLayersOnStack
-import com.cc3301.comicviewer.ui.nav.navigateToBrowseLocation
-import com.cc3301.comicviewer.ui.nav.navObservationLine
-import com.cc3301.comicviewer.ui.nav.popTargetBrowseLayer
-import com.cc3301.comicviewer.ui.nav.recordBrowsePosition
 import com.cc3301.comicviewer.core.view.CoverBytePriority
 import com.cc3301.comicviewer.core.view.InFlightRequests
 import com.cc3301.comicviewer.core.view.CoverLayout
@@ -151,6 +145,8 @@ fun BrowserScreen(
     // 会话状态与位置模块都从组合树取（提供点在 MainActivity）：本页只接线，不自己去取全局
     val session = LocalSessionState.current
     val history = session.browseHistory
+    // 浏览导航模块：回退栈、浏览路径、浏览历史与顶层落点只由它改（`ui/nav/BrowseNavigation.kt`）
+    val browserNav = remember(nav, history) { BrowseNavigation(nav, history) }
     val position = LocalBrowseScrollPosition.current
     // 解码模块也从组合树取（提供点在 MainActivity）：封面命中查询与预取都走这一个实例
     val images = LocalPageImages.current
@@ -191,7 +187,7 @@ fun BrowserScreen(
     val jumpTargets = topEntries
         ?.let {
             browseJumpTargets(
-                chain = browseLayersOnStack(nav),
+                chain = browserNav.path(),
                 listing = it,
                 // 顶层另有地址时（Komga 起始路径不默认）那一屏的标题与根层同口径取连接名
                 connectionName = connection?.displayName,
@@ -218,7 +214,7 @@ fun BrowserScreen(
     // 推翻，见 `docs/SPEC.md`「Out of Scope」）。写之前先按**实际回退栈**重建浏览历史镜像——
     // 路径只有一个来源（回退栈），两个落盘键因此恒一致，启动侧的「最后一层 = 恢复位置」判据恒成立。
     LaunchedEffect(connId, containerId, containerName) {
-        recordBrowsePosition(nav, history, BrowseLocation(connId, containerId, containerName))
+        browserNav.land(BrowseLocation(connId, containerId, containerName))
     }
     // 列表按本页自己的来源取（source 就绪后自动重跑）。值里带上「这次枚举用的排序类别」
     // **单段式取数**：本页不拿**旧**列表当首帧（【进目录】时屏幕上不得先出现这一层自己的旧列表，
@@ -541,19 +537,18 @@ fun BrowserScreen(
 
     // 系统返回手势 = 浏览历史后退（spec 故事 38）：历史是回退栈里浏览层的镜像，返回决议与栈一致时才接管。
     // 不一致（进程级单例漂移 / 上一会话残留 / 两段会话并存）时交回系统：系统照旧弹一层，仍是逐级返回，
-    // 被弹出来的浏览页显示时按栈重建镜像（见 [browseBackInterception]）。
+    // 被弹出来的浏览页显示时按栈重建镜像（见 [BrowseNavigation.interceptsBack]）。
     // 抽屉开着时这段让位（返回只关抽屉）——[LocalDrawerIsClosed] 由 `AppDrawer` 从抽屉状态提供给内容层。
     val drawerIsClosed = LocalDrawerIsClosed.current
-    BackHandler(enabled = contentBackEnabled(browseBackInterception(nav, history), drawerIsClosed)) {
+    BackHandler(enabled = contentBackEnabled(browserNav.interceptsBack(), drawerIsClosed)) {
         // 观测点（默认关闭）：回退栈深度 + 栈顶路由 + 历史游标，与其后几个观测点共用同一套打点
-        PerfTiming.log { navObservationLine(NavEvent.BROWSE_BACK, nav, history) }
+        PerfTiming.log { browserNav.observationLine(NavEvent.BROWSE_BACK) }
         if (backPreparing) return@BackHandler
-        val parentLayer = popTargetBrowseLayer(nav)
+        val parentLayer = browserNav.popTargetLayer()
         val listing = layerListing
         if (parentLayer == null || listing == null) {
             // 没有可先取数的目标层（返回会离开浏览区 / 来源还没解析出来）：照旧直接弹
-            history.goBack()
-            nav.popBackStack()
+            browserNav.back()
             return@BackHandler
         }
         // 返回上级也「先取数、后弹栈」：父层首帧直接用本次结果——屏幕上不出现空帧（白闪），
@@ -564,10 +559,7 @@ fun BrowserScreen(
                 popToParentLayer(
                     layer = listing,
                     parent = parentLayer,
-                    pop = {
-                        history.goBack()
-                        nav.popBackStack()
-                    },
+                    pop = { browserNav.back() },
                 )
             } finally {
                 // 卡住返回键比什么都难看：无论那一路怎么结束（取消也算）这里都要放行
@@ -602,9 +594,7 @@ fun BrowserScreen(
                                 // 目标就是当前层：只刷新这一层（导航会压出内容相同的一层，返回看起来没反应）
                                 reloadTick++
                             } else {
-                                navigateToBrowseLocation(
-                                    nav = nav,
-                                    history = history,
+                                browserNav.enter(
                                     location = target.location,
                                     anchor = target.anchor,
                                     forwardEntryResets = session.forwardEntryScrollResets,
@@ -666,11 +656,10 @@ fun BrowserScreen(
                 // source 等只服务这一处的参数，接线只在本页一处（也不用一串相邻实参的位置传参）。
                 val onEntryClick: (BrowseEntry) -> Unit = { entry ->
                     openEntry(
-                        nav = nav,
+                        browse = browserNav,
                         connId = connId,
                         source = src,
                         entry = entry,
-                        history = history,
                         session = session,
                         onOpenBook = beginBookOpen,
                     )
@@ -1298,15 +1287,13 @@ internal fun browseOpenRequest(
 
 /**
  * 条目点击（两档一致）：书→阅读器（对齐会话来源 + 登记要开哪本，见 [openBookFromBrowser]），
- * 容器→下钻并入浏览历史（[navigateToBrowseLocation]）。
+ * 容器→下钻并入浏览历史（[BrowseNavigation.enter]）。
  */
 private fun openEntry(
-    nav: NavHostController,
+    browse: BrowseNavigation,
     connId: Long,
     source: Source,
     entry: BrowseEntry,
-    /** 会话状态的浏览历史（本页的 `history`）：子目录入历史并压栈要用它 */
-    history: BrowseHistory,
     /** 会话状态（本页的 `session`）：书的打开要把会话来源对齐到本页连接 */
     session: SessionState,
     /** 书的打开：调用方在这之后才切页（先把书打开、首帧解好） */
@@ -1317,9 +1304,7 @@ private fun openEntry(
         // 子目录入浏览历史并压栈（spec 故事 37）：走唯一入口——同一层重复进入是**替换**而不是追加，
         // 已离开的那一段会话不会被新层级叠上去。
         // 条目名随路由带走：这一层之后即使进程重建（缓存空），标题也仍是目录名
-        else -> navigateToBrowseLocation(
-            nav = nav,
-            history = history,
+        else -> browse.enter(
             location = BrowseLocation(connId, entry.id, entry.name),
             forwardEntryResets = session.forwardEntryScrollResets,
         )

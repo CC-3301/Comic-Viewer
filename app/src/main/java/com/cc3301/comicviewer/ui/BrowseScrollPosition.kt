@@ -266,7 +266,7 @@ internal val BrowseScrollRecordKey.layer: BrowseScrollLayer
 /**
  * 「下一次进入这一层时从顶部开始」的待办登记（「进入子目录时回到顶部」设置）。
  *
- * 登记点在导航层（`navigateToBrowseLocation` 的向前进入判据），消费点在进屏（[BrowseScrollPosition.enter]）：
+ * 登记点在导航层（`BrowseNavigation.enter` 的向前进入判据），消费点在进屏（[BrowseScrollPosition.enter]）：
  * 导航之后目标屏才组合，待办因此按「层」存、用掉即清。**只作废一次**——同一次进入的后续组合/重跑仍是同一屏，
  * 由这一屏的进屏会话记住这次进入要跳顶；下一次再进入照旧恢复离开位置。
  *

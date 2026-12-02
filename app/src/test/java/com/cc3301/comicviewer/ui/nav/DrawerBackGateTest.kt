@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
  * 阅读器菜单那一处抽屉关着仍是「先关菜单」（语义与浏览页不同，不能与浏览页一起改）。
  *
  * 浏览页那两条用**真实回退栈 + 真实历史镜像**（[navHostWith]，与 [BrowserBackStackSyncTest] 同手法）：
- * 判据里那一段自己那条（`browseBackInterception`）必须真的是「成立」状态，否则这条用例证不了让位。
+ * 判据里那一段自己那条（`BrowseNavigation.interceptsBack`）必须真的是「成立」状态，否则这条用例证不了让位。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -42,6 +42,9 @@ class DrawerBackGateTest {
     private val session = testSessionState()
 
     private val history get() = session.browseHistory
+
+    /** 生产里由组合根建的浏览导航模块（本类与页面同形：真实的 `NavController` + 本次会话的浏览历史） */
+    private val browser get() = BrowseNavigation(nav, history)
 
     private val root = BrowseLocation(connId = 7, containerId = null)
     private val subdir = BrowseLocation(connId = 7, containerId = "dir-sub")
@@ -67,16 +70,16 @@ class DrawerBackGateTest {
     fun `抽屉关着时浏览页返回处理器照旧接管`() {
         assertTrue(
             "原行为不变：抽屉关着按返回 → 返回上一级",
-            contentBackEnabled(browseBackInterception(nav, history), drawerIsClosed = true),
+            contentBackEnabled(browser.interceptsBack(), drawerIsClosed = true),
         )
     }
 
     @Test
     fun `抽屉开着时浏览页的返回处理器不接管`() {
-        assertTrue("前提：自己那条判据本身成立，否则这条用例证不了「让位」", browseBackInterception(nav, history))
+        assertTrue("前提：自己那条判据本身成立，否则这条用例证不了「让位」", browser.interceptsBack())
         assertFalse(
             "抽屉开着 → 让位给抽屉（这次返回只关抽屉，不再出现 `nav browseBack`）",
-            contentBackEnabled(browseBackInterception(nav, history), drawerIsClosed = false),
+            contentBackEnabled(browser.interceptsBack(), drawerIsClosed = false),
         )
     }
 
