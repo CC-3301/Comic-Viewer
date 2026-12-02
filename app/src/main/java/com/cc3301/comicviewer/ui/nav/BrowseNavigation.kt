@@ -86,24 +86,30 @@ internal class BrowseNavigation(
     /**
      * 启动重建：落浏览层（压首页与压整条链在同一帧里完成）。
      *
-     * [browsing] = 本次落点（旧记录已按 [startLayer] 重写过，见 [withRestoredStartLayer]）；
-     * 落盘**路径的首层**在这里按同一处判据跟着重写，两者因此仍满足 [startupBrowsePath] 的「最后一层 = 落点」。
+     * [browsing] = 本次落点（旧记录的 `containerId = null` 指连接起点层）；落点与落盘**路径的首层**
+     * 在这里按同一处判据重写（[withRestoredStartLayer]），两者因此仍满足 [startupBrowsePath] 的「最后一层 = 落点」。
+     *
+     * 返回**真正落下的那一层**（重写后的落点）：滚动位置那份记录按它交回（`BrowseScrollPosition.startupLanding`）。
      */
-    fun landStartupBrowser(browsing: BrowseLocation, startLayer: BrowseLocation? = null) = landStartupBrowserLayer(
-        nav = nav,
-        history = history,
-        path = startupBrowsePath(StartupStore.browsingPath().withRestoredStartLayer(startLayer), browsing),
-    )
+    fun landStartupBrowser(browsing: BrowseLocation, startLayer: BrowseLocation?): BrowseLocation {
+        val target = browsing.withRestoredStartLayer(startLayer)
+        landStartupBrowserLayer(
+            nav = nav,
+            history = history,
+            path = startupBrowsePath(StartupStore.browsingPath().withRestoredStartLayer(startLayer), target),
+        )
+        return target
+    }
 
     /** 启动重建：落顶层入口（先把上次停在它之下的那段链压在首页之上；旧记录的首层按 [startLayer] 重写） */
     fun landStartupTopLevel(
         route: String,
         chain: List<BrowseLocation>,
-        startLayer: BrowseLocation? = null,
+        startLayer: BrowseLocation?,
     ) = landStartupTopLevel(nav, history, route, chain, startLayer)
 
     /** 启动重建：阅读器落点之下那段浏览链（只读目录层级，顶层落点不参与；旧记录的首层按 [startLayer] 重写） */
-    fun landStartupReaderPath(connId: Long, startLayer: BrowseLocation? = null) {
+    fun landStartupReaderPath(connId: Long, startLayer: BrowseLocation?) {
         val path = StartupStore.lastBrowsing()
             ?.takeIf { it.connId == connId }
             ?.let {
@@ -832,7 +838,7 @@ private fun landStartupTopLevel(
     history: BrowseHistory,
     route: String,
     chain: List<BrowseLocation>,
-    startLayer: BrowseLocation? = null,
+    startLayer: BrowseLocation?,
 ) {
     val path = chain.withRestoredStartLayer(startLayer)
     resetBrowseHistoryForStartup(history, path)
@@ -888,8 +894,8 @@ private const val NOTICE_BACK_TO_HOME = "上次阅读的书已不是一个可读
  * 线程语义：**本接缝自己把来源调用切到 [Dispatchers.IO]**（调用方在启动 effect 的 Main 上）。
  * 仓库的通常规范是「调用方负责切 IO」（如 `ListComposition`），但这里是启动准备层的内部步骤、
  * 且两个调用都是可能阻塞的来源 I/O（本地 = provider IPC、SMB/WebDAV = 同步 socket、Komga = 同步 HTTP）——
- * 不切就会在主线程抛 `NetworkOnMainThreadException`，而它**不是** `IllegalArgumentException`，
- * 于是上面的回落判定在网络来源上会静默失效。切在接缝内而不是调用点，同时保证任何调用方都安全。
+ * 不切就会在主线程抛 `NetworkOnMainThreadException`——异常不是 [BookOpenResult.NotABook]，上面的回落判定
+ * 因此不触发（网络来源的「不是书」不会被识别）。切在接缝内而不是调用点，同时保证任何调用方都安全。
  * 取消语义不变：`withContext` 内的 [catchingNonCancellation] 把 `CancellationException` 原样抛出。
  *
  * 代价：多一次 `openBook`（回落路径上再多一次 `listEntries`）。压缩包包内条目按 id+mtime 有会话级缓存，

@@ -753,7 +753,7 @@ class BrowserBackStackSyncTest {
             StartupStore.lastTopLevel(),
             StartupStore.topLevelBrowseChain(),
         )
-        browser.landStartupTopLevel(Routes.SETTINGS, chain)
+        browser.landStartupTopLevel(Routes.SETTINGS, chain, startLayer = null)
         browser.syncHistory()
 
         assertEquals("重开后仍落在设置", Routes.SETTINGS, nav.currentDestination?.route)
@@ -783,6 +783,7 @@ class BrowserBackStackSyncTest {
         browser.landStartupTopLevel(
             Routes.BOOKSHELF,
             browseChainBelowTopLevel(Routes.BOOKSHELF, StartupStore.lastTopLevel(), StartupStore.topLevelBrowseChain()),
+            startLayer = null,
         )
         browser.syncHistory()
 
@@ -808,6 +809,7 @@ class BrowserBackStackSyncTest {
         browser.landStartupTopLevel(
             Routes.HOME,
             browseChainBelowTopLevel(Routes.HOME, StartupStore.lastTopLevel(), StartupStore.topLevelBrowseChain()),
+            startLayer = null,
         )
         browser.syncHistory()
 
@@ -835,6 +837,7 @@ class BrowserBackStackSyncTest {
         browser.landStartupTopLevel(
             Routes.SETTINGS,
             browseChainBelowTopLevel(Routes.SETTINGS, StartupStore.lastTopLevel(), StartupStore.topLevelBrowseChain()),
+            startLayer = null,
         )
         browser.syncHistory()
 
@@ -859,7 +862,7 @@ class BrowserBackStackSyncTest {
         assertEquals("旧数据没有这个键 ⇒ 不恢复任何链", emptyList<BrowseLocation>(), chain)
 
         nav = newNav()
-        browser.landStartupTopLevel(Routes.HOME, chain)
+        browser.landStartupTopLevel(Routes.HOME, chain, startLayer = null)
         browser.syncHistory()
 
         assertEquals("只有根首页一层：返回键走「再按一次退出」", 1, layers(Routes.HOME))
@@ -937,7 +940,7 @@ class BrowserBackStackSyncTest {
 
         // 行为面：链留着 ⇒ 重启落在设置后按返回仍回到 A（不是首页），即「偶发一次」也不会发生
         nav = newNav()
-        browser.landStartupTopLevel(Routes.SETTINGS, usableTopLevelBrowseChain(candidate, readFailed))
+        browser.landStartupTopLevel(Routes.SETTINGS, usableTopLevelBrowseChain(candidate, readFailed), startLayer = null)
         browser.syncHistory()
         assertEquals(2, browserLayers())
         nav.popBackStack()
