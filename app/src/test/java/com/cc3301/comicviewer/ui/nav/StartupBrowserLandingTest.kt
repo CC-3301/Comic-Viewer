@@ -70,8 +70,10 @@ class StartupBrowserLandingTest {
      */
     @Test
     fun `落地后 首页在最底 浏览链逐层压在其上`() {
-        BrowseNavigation(nav, history).landStartupBrowser(BrowseLocation(connId = 7, containerId = "dir-sub"), startLayer = null)
+        val landed = BrowseNavigation(nav, history)
+            .landStartupBrowser(BrowseLocation(connId = 7, containerId = "dir-sub"), startLayer = null)
 
+        assertEquals("返回的落地层就是真正压上去的那一层", BrowseLocation(7, "dir-sub"), landed)
         assertEquals(listOf(Routes.HOME, Routes.BROWSER, Routes.BROWSER), stackRoutes())
         assertEquals("返回时栈顶已是浏览链最深层（没有中间帧）", Routes.BROWSER, nav.currentDestination?.route)
         assertEquals("首页在栈底，不是当前目的地", Routes.HOME, stackRoutes().first())
