@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import com.cc3301.comicviewer.core.input.ClickAdmission
+import com.cc3301.comicviewer.core.input.ReaderTapEffect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,12 +65,19 @@ class ReaderRightClickSegmentTest {
                         }
                         .pointerInput(Unit) {
                             detectReaderTapGestures(
-                                onDoubleTap = { probe.doubles++ },
-                                onTap = { probe.taps++ },
-                                // 可见态的识别器：回前台闸与底边手势带都不拦，这几条只看「一次右键算几次」
-                                clickAllowed = { true },
-                                bottomGestureStripPx = 0f,
-                                wakeClickConsumed = { wakeConsumed },
+                                // 可见态、不在回前台屏蔽与手势带内：这几条只看「一次右键算几次」与唤醒段
+                                admission = ClickAdmission(
+                                    inWakeSegment = { wakeConsumed },
+                                    foregroundAllowsClick = { true },
+                                    bottomStripPx = 0f,
+                                ),
+                                onEffect = { effect ->
+                                    when (effect) {
+                                        is ReaderTapEffect.SingleTap -> probe.taps++
+                                        is ReaderTapEffect.DoubleTap -> probe.doubles++
+                                        else -> Unit
+                                    }
+                                },
                             )
                         },
                 )
