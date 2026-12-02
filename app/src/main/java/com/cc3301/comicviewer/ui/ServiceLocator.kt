@@ -161,12 +161,6 @@ object ServiceLocator {
     val forwardHistorySlot = HandlerSlot<() -> Boolean>()
 
     /**
-     * 鼠标右键处理器（spec 故事 36）：阅读页组合期间注册，参数为点击横坐标。
-     * 右键与左键等价（都是触摸区域行为），因此只有存在触摸区域的阅读页注册。
-     */
-    val mouseSecondaryTapSlot = HandlerSlot<(Float) -> Unit>()
-
-    /**
      * 清某连接名下的落盘列表快照：由连接写面（`ui/session/ConnectionStore`）在编辑/删除连接时调。
      * 与 [SessionState.closeBrowsingSource] 的槽位释放是两个关注点：App 退出也走槽位释放，但**不清落盘**。
      */
