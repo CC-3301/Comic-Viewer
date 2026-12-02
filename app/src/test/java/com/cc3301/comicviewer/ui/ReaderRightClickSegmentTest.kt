@@ -37,8 +37,14 @@ class ReaderRightClickSegmentTest {
         var doubles = 0
     }
 
-    /** [wakeConsumed] = 这一次按下属于「隐藏时按下唤醒指针」的那一段（根容器已把它消费掉） */
-    private fun screen(wakeConsumed: Boolean = false): Pair<Probe, ComposeView> {
+    /**
+     * [wakeConsumed] = 这一次按下属于「隐藏时按下唤醒指针」的那一段（根容器已把它消费掉）；
+     * [onPointerEvent] 每有一个指针事件到这一层就调一次，给「事件确实送达」的正向对照用。
+     */
+    private fun screen(
+        wakeConsumed: Boolean = false,
+        onPointerEvent: () -> Unit = {},
+    ): Pair<Probe, ComposeView> {
         val probe = Probe()
         val view = composeViewInActivity {
             MaterialTheme {
@@ -46,6 +52,15 @@ class ReaderRightClickSegmentTest {
                     Modifier
                         .fillMaxSize()
                         .background(Color.Black)
+                        // 只观测不消费：generic 通路的事件是否真进到了组合的指针管道
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent()
+                                    onPointerEvent()
+                                }
+                            }
+                        }
                         .pointerInput(Unit) {
                             detectReaderTapGestures(
                                 onDoubleTap = { probe.doubles++ },
@@ -140,12 +155,16 @@ class ReaderRightClickSegmentTest {
 
     @Test
     fun `次键的通用事件不产生点按效果`() {
-        val (probe, view) = screen()
+        var delivered = 0
+        val (probe, view) = screen(onPointerEvent = { delivered++ })
         // 「没有按下」的形态：只有 generic 按下、悬停移动与抬起，没有 touch 流
         view.mouse(MotionEvent.ACTION_BUTTON_PRESS)
         view.mouse(MotionEvent.ACTION_HOVER_MOVE)
         view.mouse(MotionEvent.ACTION_BUTTON_RELEASE)
-        view.layoutUntil(SCREEN_W, SCREEN_H) { probe.taps + probe.doubles > 0 }
+        assertTrue(
+            "generic 通路的事件要真的进到这一层（否则「没有点按效果」可能只是事件没送达）",
+            view.layoutUntil(SCREEN_W, SCREEN_H) { delivered > 0 },
+        )
         assertEquals("generic 的次键事件不得落成单击", 0, probe.taps)
         assertEquals("generic 的次键事件不得落成双击", 0, probe.doubles)
     }

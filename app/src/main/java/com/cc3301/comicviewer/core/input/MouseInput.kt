@@ -11,9 +11,8 @@ package com.cc3301.comicviewer.core.input
  * 分区判定只有 `core/touch` 的 `tapIntentAt` 一处（spec 故事 26/36）。
  */
 
-/** 鼠标键位（值与 MotionEvent.BUTTON_* 一致）：左键 / 右键 / 后退侧键 / 前进侧键 */
+/** 鼠标键位（值与 MotionEvent.BUTTON_* 一致）：左键 / 后退侧键 / 前进侧键 */
 const val MOUSE_BUTTON_PRIMARY = 1
-const val MOUSE_BUTTON_SECONDARY = 2
 const val MOUSE_BUTTON_BACK = 8
 const val MOUSE_BUTTON_FORWARD = 16
 

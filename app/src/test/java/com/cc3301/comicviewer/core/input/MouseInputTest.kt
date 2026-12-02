@@ -53,8 +53,7 @@ class MouseInputTest {
     }
 
     @Test
-    fun `左右键不是侧键`() {
+    fun `左键不是侧键`() {
         assertNull(sideButtonAction(MOUSE_BUTTON_PRIMARY))
-        assertNull(sideButtonAction(MOUSE_BUTTON_SECONDARY))
     }
 }
