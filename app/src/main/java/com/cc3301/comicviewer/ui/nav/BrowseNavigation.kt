@@ -95,9 +95,12 @@ internal class BrowseNavigation(
         path = startupBrowsePath(StartupStore.browsingPath().withRestoredStartLayer(startLayer), browsing),
     )
 
-    /** 启动重建：落顶层入口（先把上次停在它之下的那段链压在首页之上） */
-    fun landStartupTopLevel(route: String, chain: List<BrowseLocation>) =
-        landStartupTopLevel(nav, history, route, chain)
+    /** 启动重建：落顶层入口（先把上次停在它之下的那段链压在首页之上；旧记录的首层按 [startLayer] 重写） */
+    fun landStartupTopLevel(
+        route: String,
+        chain: List<BrowseLocation>,
+        startLayer: BrowseLocation? = null,
+    ) = landStartupTopLevel(nav, history, route, chain, startLayer)
 
     /** 启动重建：阅读器落点之下那段浏览链（只读目录层级，顶层落点不参与；旧记录的首层按 [startLayer] 重写） */
     fun landStartupReaderPath(connId: Long, startLayer: BrowseLocation? = null) {
@@ -819,18 +822,24 @@ private fun landStartupBrowserLayer(
  * 链走完才回到栈底那个根首页，首页再返回才退出 APP。
  * [chain] 为空（旧数据没有这份记录、或本次落点不是上次停的那条顶层路由）时与改前口径逐字一致：
  * 首页不导航（它已是栈底），书柜/设置压一层。
+ *
+ * [startLayer]：链的首层是旧记录（containerId = null 表示「连接起点层那一屏」）时按它重写
+ * （判据与落浏览层同一处，见 [withRestoredStartLayer]）——不重写的话，升级后从这条顶层路由返回会落到根层，
+ * 比升级前多一次返回。历史重置与压栈用同一条重写后的链，两者因此仍逐层对应。
  */
 private fun landStartupTopLevel(
     nav: NavHostController,
     history: BrowseHistory,
     route: String,
     chain: List<BrowseLocation>,
+    startLayer: BrowseLocation? = null,
 ) {
-    resetBrowseHistoryForStartup(history, chain)
-    pushBrowserPath(nav, chain)
+    val path = chain.withRestoredStartLayer(startLayer)
+    resetBrowseHistoryForStartup(history, path)
+    pushBrowserPath(nav, path)
     // 首页且链为空：它就是栈底，绝不再压第二层（改前口径）；有链时压一层，
     // 复现「抽屉压在链之上的那个首页」（与线上回退栈同形，不额外多叠）
-    if (chain.isNotEmpty() || route != Routes.HOME) nav.navigate(route) { launchSingleTop = true }
+    if (path.isNotEmpty() || route != Routes.HOME) nav.navigate(route) { launchSingleTop = true }
 }
 
 /**
@@ -848,6 +857,7 @@ internal data class StartupReadOutcome(
     /**
      * 旧落盘记录恢复时首层要换成的那一层（连接的起点层：容器 id + 标题）；`null` = 不改写
      * （起点层就是根层 / 来源还没就绪 / 非 Komga 来源，见 [withRestoredStartLayer]）。
+     * 落到浏览层与落在顶层入口之下那条链共用这一份（两处首层同一判据）。
      */
     val startLayer: BrowseLocation? = null,
 )
