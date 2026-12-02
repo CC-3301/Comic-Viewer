@@ -80,11 +80,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
+import com.cc3301.comicviewer.core.input.ClickAdmission
 import com.cc3301.comicviewer.core.input.ForegroundClickGate
 import com.cc3301.comicviewer.core.input.POINTER_MOVE_DEAD_ZONE_DP
 import com.cc3301.comicviewer.core.input.PointerAutoHide
 import com.cc3301.comicviewer.core.input.PointerLedger
 import com.cc3301.comicviewer.core.input.PointerPanel
+import com.cc3301.comicviewer.core.input.ReaderTapEffect
 import com.cc3301.comicviewer.core.input.WheelHandler
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
@@ -1359,20 +1361,26 @@ private fun ReaderSessionBody(
             // 它把双击等待窗口从平台默认的 300ms 钉到 150ms（见 [ReaderTapGesture]），
             // 单击因此早 150ms 唤出菜单；「单击立即响应 + 双击第二下撤销」会让菜单在双击时闪一下，已否决。
             detectReaderTapGestures(
-                // 双击放大（spec 故事 31）：以双击位置为中心；再次双击恢复适屏（故事 32）。
-                // 锚点换算与过渡都在模块内，这里只给落点与几何
-                onDoubleTap = { pos ->
-                    zoom.onDoubleTap(geometryOf(pageIndexAt(pos)), pos.x, pos.y, AppSettings.doubleTapScale)
-                    // 双击放大是「其他恢复」的一条（spec §指针自动隐藏）：恢复后重新计时
-                    feedPointer { onDoubleTapZoom() }
+                // 点击准入：唤醒段、回前台屏蔽、底边系统手势带、双指同落、位移越斜率按固定顺序判完给结论
+                admission = ClickAdmission(
+                    inWakeSegment = autoHide::inWakeSegment,
+                    foregroundAllowsClick = clickGate::allowsClick,
+                    bottomStripPx = bottomGestureStripPx,
+                ),
+                onEffect = { effect ->
+                    when (effect) {
+                        // 双击放大（spec 故事 31）：以双击位置为中心；再次双击恢复适屏（故事 32）。
+                        // 锚点换算与过渡都在模块内，这里只给落点与几何
+                        is ReaderTapEffect.DoubleTap -> {
+                            val pos = Offset(effect.x, effect.y)
+                            zoom.onDoubleTap(geometryOf(pageIndexAt(pos)), pos.x, pos.y, AppSettings.doubleTapScale)
+                            // 双击放大是「其他恢复」的一条（spec §指针自动隐藏）：恢复后重新计时
+                            feedPointer { onDoubleTapZoom() }
+                        }
+                        is ReaderTapEffect.SingleTap -> onTapZone(effect.x, size.width.toFloat())
+                        else -> Unit
+                    }
                 },
-                onTap = { pos -> onTapZone(pos.x, size.width.toFloat()) },
-                // 回前台 300ms 内、底边系统手势带内的按下整段作废（翻页 / 呼出菜单 / 双击放大都不生效）；
-                // 拖动滚动不经过这里
-                clickAllowed = clickGate::allowsClick,
-                bottomGestureStripPx = bottomGestureStripPx,
-                // 隐藏时按下唤醒指针：这一整段不喂点击状态机（不翻页、不呼菜单、不进双击历史）
-                wakeClickConsumed = autoHide::inWakeSegment,
             )
         }
         // 放大态的平移 + 双指缩放（spec 故事 33/34）：判定与落点都在 `core/reader/ZoomController`，
