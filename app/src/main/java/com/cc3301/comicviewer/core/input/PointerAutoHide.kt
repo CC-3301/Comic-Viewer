@@ -3,7 +3,7 @@ package com.cc3301.comicviewer.core.input
 /** 鼠标停止移动多久后隐藏指针（毫秒） */
 const val POINTER_HIDE_DELAY_MILLIS = 3_000L
 
-/** 指针移动死区（dp）：界面侧按密度换算成像素后交给判据 */
+/** 指针移动死区（dp） */
 const val POINTER_MOVE_DEAD_ZONE_DP = 50f
 
 /** 带按钮的面板：在场期间指针不隐藏，触摸它们也不隐藏 */

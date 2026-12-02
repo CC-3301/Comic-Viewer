@@ -1039,7 +1039,7 @@ private fun ReaderSessionBody(
     val clickGate = remember { ForegroundClickGate() }
     val hostView = LocalView.current
     // 指针自动隐藏（spec §指针自动隐藏）：判据在 `core/input/PointerAutoHide`（时钟注入，单测锁定），
-    // 这里只做事件翻译与图标切换。判据只吃像素：死区阈值每次喂位置时按当前密度换算后传入。
+    // 这里只做事件翻译与图标切换。
     val autoHide = remember { PointerAutoHide() }
     val deadZonePx by rememberUpdatedState(with(density) { POINTER_MOVE_DEAD_ZONE_DP.dp.toPx() })
     // 界面侧的指针状态只有一个出处：判据类每次改完，界面从同一时刻重读一次（剩余延时由判据类按同一时钟算）。
