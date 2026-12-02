@@ -304,8 +304,14 @@ fun AppNav() {
                 // 残余：两次都读不到实体时**不把暂时性故障变回丢链**
                 //（链由 [usableTopLevelBrowseChain] 保留），只是少一个会话来源——浏览页仍按路由 connId
                 // 自行解析并显示重试，用户至多多看到一次「请先选择一个来源」。
-                lookup.connection?.let { adoptSessionSourceForBrowseChain(session, it, connId) }
-                StartupReadOutcome(target, chain = lookup.chain)
+                val chainSource = lookup.connection?.let { adoptSessionSourceForBrowseChain(session, it, connId) }
+                // 链下面同样是浏览层：旧落盘记录的首层按起点层重写（与落到浏览层同一处判据，见
+                // [withRestoredStartLayer]）。来源没就绪 ⇒ null ⇒ 不改写。
+                StartupReadOutcome(
+                    target,
+                    chain = lookup.chain,
+                    startLayer = lookup.connection?.let { startLayerOf(chainSource, it) },
+                )
             }
         }
     }
@@ -378,7 +384,11 @@ fun AppNav() {
                     // 这里不再重复。
                     // 先把「首页」作为根，目的地压在其上：返回语义与常规导航一致（按支调用）
                     browserNav.pushStartupRootHome()
-                    browserNav.landStartupTopLevel(topLevelRouteOf(target) ?: Routes.HOME, resolved.chain)
+                    browserNav.landStartupTopLevel(
+                        topLevelRouteOf(target) ?: Routes.HOME,
+                        resolved.chain,
+                        resolved.startLayer,
+                    )
                 }
                 is StartupTarget.OpenBrowser -> {
                     // 与入口一致：把恢复到的位置作为当前浏览位置；**整条层级链**一起重建
