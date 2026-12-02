@@ -435,7 +435,7 @@ class DocumentTreeSource(
     /**
      * 同步读快照（实现 [Source.cachedEntries]）：**只读内存快照且绝不做 IO**——不列目录、
      * 不比对 mtime（[sortEntries] 的 `snapshotOnly` 口径：发布时间键只查已算过的缓存、缺失用 mtime 兜底，
-     * 不 resolve、不开包）。消费者是路径菜单的顶层条目（[Source.cachedTopLevelEntries]）与诊断导出。
+     * 不 resolve、不开包）。消费者是路径菜单的根层条目（[Source.cachedRootListing]）与诊断导出。
      * 内存未命中（冷启动 / 被上界腾掉）时返回 null；界面首帧**不再**用它（进目录要的是列完目录之后的新列表）。
      */
     override fun cachedEntries(containerId: String?, sort: SortMode): List<BrowseEntry>? =

@@ -58,7 +58,6 @@ import com.cc3301.comicviewer.core.source.PerfTiming
 import com.cc3301.comicviewer.core.source.ReadingProgress
 import com.cc3301.comicviewer.core.source.SortMode
 import com.cc3301.comicviewer.core.source.Source
-import com.cc3301.comicviewer.core.source.TopLevelListing
 import com.cc3301.comicviewer.core.source.SourceType
 import com.cc3301.comicviewer.core.source.progressForEntry
 import com.cc3301.comicviewer.ui.nav.BrowseNavigation
@@ -173,23 +172,26 @@ fun BrowserScreen(
     // 路径菜单要列的一级目录（spec 故事 55）：**所有**一级目录，不是只有当前路径上那一条。
     // 同步读会话内缓存（文件源进连接必经根层、快照与排序方式无关 ⇒ 恒命中；Komga 的四入口零网络），
     // 没有才取一次；取不到就不给菜单入口（标题不可点），下拉更新时再试。
-    var topEntries by remember(connId, reloadTick) { mutableStateOf<TopLevelListing?>(null) }
+    var rootEntries by remember(connId, reloadTick) { mutableStateOf<List<BrowseEntry>?>(null) }
     val menuSource = source ?: sessionSource
     LaunchedEffect(menuSource, reloadTick) {
         val src = menuSource ?: return@LaunchedEffect
-        topEntries = src.cachedTopLevelEntries()
+        rootEntries = src.cachedRootListing()
             // 取数走 IO：文件源的这一跳最终就是列目录（阻塞的 `children()`），
             // 在组合线程上会抛 NetworkOnMainThreadException（与其它来源调用点同口径）
-            ?: catchingNonCancellation { withContext(Dispatchers.IO) { src.topLevelEntries(SortMode.NAME) } }.getOrNull()
+            ?: catchingNonCancellation { withContext(Dispatchers.IO) { src.rootListing(SortMode.NAME) } }.getOrNull()
     }
-    // 菜单项：顶层清单还没到手（首次取数中 / 取失败）时留空 ⇒ 标题不挂点击——
+    // 起点层：只给身份（零取数）——菜单据此认出「哪一项就是起点层」、并把它钉成链底
+    val startLayerId = menuSource?.startLayer()
+    // 菜单项：根层条目还没到手（首次取数中 / 取失败）时留空 ⇒ 标题不挂点击——
     // 菜单里只剩「/」一项看着像坏了
-    val jumpTargets = topEntries
+    val jumpTargets = rootEntries
         ?.let {
             browseJumpTargets(
                 chain = browserNav.path(),
-                listing = it,
-                // 顶层另有地址时（Komga 起始路径不默认）那一屏的标题与根层同口径取连接名
+                rootListing = it,
+                startLayerId = startLayerId,
+                // 起点层那一屏的标题沿用连接名（与进连接时的落位同一口径）
                 connectionName = connection?.displayName,
             )
         }
@@ -578,7 +580,7 @@ fun BrowserScreen(
                     // 子层的名字兜底链：**路由带回来的名字** → 会话内回填的条目名 → id 末段。
                     // 规则收在 [browserTitle] 里（纯函数，有单测）；
                     // 渲染口径（恒单行 + 末尾省略）收在 [TopBarTitle] 里。
-                    // 标题同时是路径菜单的入口（spec 故事 55）：菜单项由浏览链与顶层条目现算，
+                    // 标题同时是路径菜单的入口（spec 故事 55）：菜单项由浏览链与根层条目现算，
                     // 点选走与点容器同一条导航通路（不在链上的目标靠 anchor 把链钉成「起点层 → 目标」）。
                     TopBarPathMenu(
                         title = browserTitle(

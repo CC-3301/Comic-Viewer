@@ -71,9 +71,9 @@ internal fun rememberConnectionSource(nav: NavHostController, connId: Long, relo
 }
 
 /**
- * 进入某连接的**浏览根层**：本地根列表 / 网络连接列表 / 书柜柜列表三个入口共用这一段。
+ * 进入某连接的**起点层**：本地根列表 / 网络连接列表 / 书柜柜列表三个入口共用这一段。
  *
- * 依次是：建/取会话级来源 → 切会话来源 → 导航到根层（[BrowseNavigation.enter]）
+ * 依次是：建/取会话级来源 → 切会话来源 → 导航到起点层（[BrowseNavigation.enter]）
  * → 浏览历史与「停留位置 + 路径」落盘对齐。
  *
  * 为什么要走 [BrowseNavigation.enter] 而不是「清历史 + 记一笔 + 压栈」：多级子文件夹里从侧滑菜单
@@ -89,14 +89,27 @@ internal suspend fun openConnectionRoot(nav: NavHostController, conn: Connection
     // 建会话在 IO 上做：后端构造会做 SAF provider IPC / SMB 建连与 stat（主线程不能做）
     val source = withContext(Dispatchers.IO) { session.browsingSourceFor(conn) }
     session.adopt(source, conn.id)
-    // 进连接根层：与其它浏览层导航同一入口（不预置任何缓存，新屏自己真列一次目录）
+    // 进连接的起点层：与其它浏览层导航同一入口（不预置任何缓存，新屏自己真列一次目录）
     BrowseNavigation(nav, session.browseHistory).enter(
-        location = BrowseLocation(conn.id, containerId = null),
+        location = startBrowseLocation(conn.id, conn.displayName, source.startLayer()),
         forwardEntryResets = session.forwardEntryScrollResets,
         // 从链外点进来：目标层还在返回栈上也算向前进入（见 [BrowseNavigation.enter] 的该参数）
         entersFromOutside = true,
     )
 }
+
+/**
+ * 进连接后的落位：来源的**起点层**（`Source.startLayer`；`null` = 起点层就是根层）。
+ *
+ * 名字随路由带（与进目录同一口径）：起点层那一屏的标题沿用连接名，不随进程重建/返回丢失——
+ * 根层（containerId = null）本来就从连接名取标题，这里不给名字。
+ */
+internal fun startBrowseLocation(connId: Long, connectionName: String, startLayerId: String?): BrowseLocation =
+    BrowseLocation(
+        connId = connId,
+        containerId = startLayerId,
+        containerName = connectionName.takeIf { startLayerId != null },
+    )
 
 /**
  * 连接是否已被删除（纯函数，由 [ConnectionSourceTest] 锁定）：连接列表已加载完却查不到

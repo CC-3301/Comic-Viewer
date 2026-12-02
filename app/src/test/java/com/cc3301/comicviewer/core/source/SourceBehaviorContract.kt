@@ -2,6 +2,7 @@ package com.cc3301.comicviewer.core.source
 
 import com.cc3301.comicviewer.core.sort.SortDirection
 import com.cc3301.comicviewer.core.sort.applySortDirection
+import com.cc3301.comicviewer.ui.BROWSE_PAGE_SIZE
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -110,6 +111,22 @@ abstract class SourceBehaviorContract {
 
     private fun rootEntry(source: Source, name: String): BrowseEntry = runBlocking {
         source.listEntries(null, SortMode.NAME).first { it.name == name }
+    }
+
+    /**
+     * `maxPageSize` 的**前置条件**（SPEC「按页取一组的条件」）：一次取数上限不得小于调用方一页的长度。
+     *
+     * 调用方的夹法是「向下取整到页长的整数倍、且**不低于一页**」（`BrowsePageLoader.loadFirstPages`）；
+     * 上限比一页还小时，兜底会把请求的 `size` 顶到一页长度（比上限大）⇒ 请求被服务器拒。
+     * 因此每个来源都得容得下一整页——这是接口级契约，不在运行期另设检查。
+     */
+    @Test
+    fun `一次取数上限不小于调用方一页长度`() {
+        val source = newSource(tempRoot())
+        assertTrue(
+            "maxPageSize（${source.maxPageSize}）必须容得下一整页（$BROWSE_PAGE_SIZE）",
+            source.maxPageSize >= BROWSE_PAGE_SIZE,
+        )
     }
 
     // ---------- 浏览 ----------

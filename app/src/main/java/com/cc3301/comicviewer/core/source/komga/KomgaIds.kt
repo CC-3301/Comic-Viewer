@@ -11,7 +11,7 @@ import com.cc3301.comicviewer.core.source.remote.endpointParts
  * - 书　：`.../series/<seriesId>/book/<bookId>`
  * - 无系列的书：`.../book/<bookId>`
  * - 分类：`.../cat/<kind>`（kind ∈ collections/series/books/read）
- * - 分类根：`.../cat`（四入口那一屏，**本 app 造的地址**：起始路径不默认时也叫得回它）
+ * - 分类根：`.../cat`（四入口那一屏，**本 app 造的地址**：只出现在存量会话落盘的返回路径里）
  * - 收藏：`.../collection/<collectionId>`
  *
  * **书 id 的形状（`.../series/<seriesId>/book/<bookId>`）不变**——它是存量阅读进度的键，
@@ -77,8 +77,8 @@ object KomgaIds {
 
     /**
      * 分类根（四入口那一屏）：`.../cat`——**不是 Komga 的对象，是本 app 给那一屏的地址**。
-     * 连接的起始路径设到「某系列」这类之后根容器就成了那一类的列表，四入口那一屏因此需要一个自己的地址，
-     * 路径菜单的 `/` 才能恒指它（spec 故事 55）。
+     * 四入口那一屏现在由根容器（`containerId = null`）表达；这个地址只剩存量会话落盘的返回路径里带着，
+     * 更新后启动恢复照旧打得开（spec 故事 55）。
      */
     fun categoryRootId(prefix: String): String = prefix + CATEGORY
 
