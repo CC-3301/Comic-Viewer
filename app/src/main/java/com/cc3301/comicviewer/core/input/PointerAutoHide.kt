@@ -4,16 +4,10 @@ package com.cc3301.comicviewer.core.input
 const val POINTER_HIDE_DELAY_MILLIS = 3_000L
 
 /**
- * 界面把指针事件翻译成的活动（core 不认识 Compose 的指针类型）。
- * [MOVE] 是鼠标指针的移动，[TOUCH] 是触摸 / 手写笔的按下。
- * **滚轮不在这张表里**：它既不恢复指针也不重置计时，界面对它不喂判据。
+ * 指针移动死区（dp）：离上一次被承认位置不足这个距离的指针移动不算移动。
+ * 判据只吃像素，dp→px 由界面侧按 LocalDensity 换算后传入。
  */
-internal enum class PointerActivity {
-    /** 鼠标指针移动（按住左键拖动也算：判据只看「指针动没动」） */
-    MOVE,
-    /** 触摸 / 手写笔操作 */
-    TOUCH,
-}
+const val POINTER_MOVE_DEAD_ZONE_DP = 50f
 
 /** 带按钮的面板：在场期间指针不隐藏，触摸它们也不隐藏 */
 internal enum class PointerPanel {
@@ -35,20 +29,24 @@ internal data class PointerAutoHideState(val hidden: Boolean, val hideDelayMilli
  * 判据进 `core/input/`、`ui/` 只做事件翻译（与 `core/input/` 其余手势同一分工）。本模块的口径
  * （spec §指针自动隐藏）：
  *
- * - **隐藏**：鼠标停止移动满 [POINTER_HIDE_DELAY_MILLIS]，计时从最后一次移动起算（[advance] 收敛到当前时刻）。
- * - **移动即恢复**：隐藏期间任何鼠标移动都按可见处理并重新开始计时。判据里没有位移这一项，
- *   因此不存在移动死区——系统在微动时就把指针画回来，判据与视觉一致。
+ * - **隐藏**：鼠标停止被承认的移动满 [POINTER_HIDE_DELAY_MILLIS]，计时从最后一次被承认的移动起算
+ *   （[advance] 收敛到当前时刻）。
+ * - **移动死区**：指针离上一次被承认位置不足 `deadZonePx` 的移动既不恢复指针、也不重置计时——手搭在鼠标上的
+ *   抖动不算移动。判据取直线距离，来回摆动互相抵消、不累加。位移达到死区才算移动：按可见处理、重新计时，
+ *   该位置成为新锚点。第一次观测只定锚、不计位移。
  * - **点击唤醒**：隐藏时的左键或右键按下调用 [onWakeClick]——恢复指针、重新开始计时，返回 true 表示这一整段被消费
  *   （界面据此不执行任何页面行为）；可见时返回 false，点击照常。可见时的点击不重置计时。
  * - **立即恢复**：面板出现 [setPanelPresent]、双击放大 [onDoubleTapZoom]。恢复后重新开始计时；面板全部退场后同样重新计时。
  * - **面板在场时不隐藏**：阅读菜单与跨书条都要用鼠标点，指针在这期间藏起来就点不着了；
  *   这期间落在它们上的触摸也不隐藏。
- * - **立即隐藏**：没有面板在场时的触摸（[PointerActivity.TOUCH]），即触摸正文。
+ * - **立即隐藏**：没有面板在场时的触摸（[onTouch]），即触摸正文。
  * - **滚轮**：判据没有这一项输入，界面对滚轮不喂任何东西——它既不恢复也不重置计时。
  *
  * @param nowMillis 时钟（注入以便单测）
  */
 internal class PointerAutoHide(
+    /** 移动死区（px）：位移不足这个距离的指针移动既不恢复指针也不重置计时 */
+    private val deadZonePx: Float,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
     /** 指针当前是否隐藏（两态：可见 = 系统默认指针，隐藏 = 透明指针） */
@@ -58,18 +56,37 @@ internal class PointerAutoHide(
     /** 在场的面板：非空时指针不隐藏（菜单与跨书条同一口径） */
     private val panelsPresent = mutableSetOf<PointerPanel>()
 
-    /** 最近一次移动的时刻：可见时是隐藏计时的起点 */
+    /** 最近一次被承认的移动的时刻：可见时是隐藏计时的起点 */
     private var lastMoveMillis = nowMillis()
 
+    /** 上一次被承认的指针位置（px）：判据算的就是离这里的直线距离；还没观测到位置时为空 */
+    private var anchorX = 0f
+    private var anchorY = 0f
+    private var hasAnchor = false
+
     /**
-     * 喂一次指针活动：鼠标移动恢复并重新计时；触摸在没有面板在场时立即隐藏。
+     * 喂一次鼠标指针位置（px）：离上一次被承认位置达到死区才算移动——按可见处理、重新计时，并把这个位置
+     * 记成新锚点；不足死区的位移（手搭在鼠标上的抖动）既不恢复指针也不重置计时。按住拖动同样走这里。
+     * 隐藏期间还没观测到位置时，第一笔只定锚、不计位移。
      */
-    fun onActivity(activity: PointerActivity) {
-        when (activity) {
-            PointerActivity.MOVE -> show()
-            // 菜单开着时的触摸落在菜单上：点菜单不隐藏指针（菜单关闭后重新开始计时）
-            PointerActivity.TOUCH -> if (panelsPresent.isEmpty()) hide()
+    fun onMove(x: Float, y: Float) {
+        if (!hasAnchor) {
+            hasAnchor = true
+            anchorX = x
+            anchorY = y
+            return
         }
+        val dx = x - anchorX
+        val dy = y - anchorY
+        if (dx * dx + dy * dy < deadZonePx * deadZonePx) return
+        anchorX = x
+        anchorY = y
+        show()
+    }
+
+    /** 触摸 / 手写笔按下：没有面板在场时立即隐藏（菜单开着时触摸落在菜单上，点菜单不隐藏指针） */
+    fun onTouch() {
+        if (panelsPresent.isEmpty()) hide()
     }
 
     /**
