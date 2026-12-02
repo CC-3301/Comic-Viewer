@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -1039,10 +1040,9 @@ private fun ReaderSessionBody(
     val clickGate = remember { ForegroundClickGate() }
     val hostView = LocalView.current
     // 指针自动隐藏（spec §指针自动隐藏）：判据在 `core/input/PointerAutoHide`（时钟注入，单测锁定），
-    // 这里只做事件翻译与图标切换。移动死区（spec §指针自动隐藏）：判据只吃像素，dp→px 在这里按密度换算。
-    val autoHide = remember(density) {
-        PointerAutoHide(with(density) { POINTER_MOVE_DEAD_ZONE_DP.dp.toPx() })
-    }
+    // 这里只做事件翻译与图标切换。判据只吃像素：死区阈值每次喂位置时按当前密度换算后传入。
+    val autoHide = remember { PointerAutoHide() }
+    val deadZonePx by rememberUpdatedState(with(density) { POINTER_MOVE_DEAD_ZONE_DP.dp.toPx() })
     // 界面侧的指针状态只有一个出处：判据类每次改完，界面从同一时刻重读一次（剩余延时由判据类按同一时钟算）。
     // 图标只订阅 hidden；剩余延时只在 effect 里读——在组合体里读它会让整棵正文随每一次鼠标移动重组。
     var pointerState by remember { mutableStateOf(autoHide.state()) }
@@ -1456,8 +1456,8 @@ private fun ReaderSessionBody(
         Modifier
             .fillMaxSize()
             .pointerHoverIcon(if (pointerHidden) hiddenPointerIcon else PointerIcon.Default, overrideDescendants = true)
-            // 这里只做事件翻译，判据在 `core/input/PointerAutoHide`：鼠标位置（含按住拖动）离上一次被承认位置
-            // 达到移动死区才算移动，按可见处理并重新计时；触摸正文立即隐藏；滚轮不喂判据（它既不恢复也不重置计时）。
+            // 这里只做事件翻译，判据在 `core/input/PointerAutoHide`：鼠标位置（含按住拖动）喂判据，
+            // 触摸正文立即隐藏；滚轮不喂判据。
             // 读 Initial 阶段：先于菜单根那层点击拦截与列表/分页器消费看到事件。
             .pointerInput(autoHide) {
                 awaitPointerEventScope {
@@ -1468,8 +1468,7 @@ private fun ReaderSessionBody(
                                 val change = event.changes.firstOrNull()
                                 // 悬停事件只认鼠标指针：触摸与手写笔不计入移动，也不重置计时
                                 if (change != null && change.type == PointerType.Mouse) {
-                                    // 位置交给判据按移动死区判：不足死区的抖动不恢复、不重置计时
-                                    feedPointer { onMove(change.position.x, change.position.y) }
+                                    feedPointer { onMove(change.position.x, change.position.y, deadZonePx) }
                                 }
                             }
                             PointerEventType.Press -> {
