@@ -178,7 +178,7 @@ class SessionState(
 
     /**
      * 会话槽位里**已解析**的浏览来源：只在槽位命中该连接时返回，**不新建实例**。
-     * 界面用它拿标题与路径菜单（[Source.cachedTopLevelEntries] 背后就是它）；
+     * 界面用它拿标题与路径菜单（[Source.cachedRootListing] 背后就是它）；
      * **列表内容不靠它**：进目录要的是列完目录之后的新列表（`docs/spec/browsing.md`「进目录的单段式取数」）。
      * 本方法不读盘（组合期调用），因此不让主线程做文件 IO。
      */

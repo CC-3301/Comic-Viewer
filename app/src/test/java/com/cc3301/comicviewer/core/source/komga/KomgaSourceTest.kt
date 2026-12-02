@@ -4,6 +4,7 @@ import com.cc3301.comicviewer.core.source.InMemoryProgressStore
 import com.cc3301.comicviewer.core.source.SortMode
 import com.cc3301.comicviewer.core.source.SourceType
 import com.cc3301.comicviewer.core.source.isCompleted
+import com.cc3301.comicviewer.ui.BROWSE_PAGE_SIZE
 import com.cc3301.comicviewer.ui.BrowsePageLoader
 import com.cc3301.comicviewer.ui.RestoredScrollIndex
 import kotlinx.coroutines.runBlocking
@@ -212,7 +213,7 @@ class KomgaSourceTest {
 
     @Test
     fun `名称档整层枚举后按页切片 不逐页问服务器`() = runBlocking<Unit> {
-        // 两种入口：分类根（booksCategory）与「起始路径是书籍」（根层 containerId = null），口径必须一致
+        // 两种入口：分类「书籍」的容器 id 与「起始路径是书籍」的连接（起点层就是那个容器 id），口径必须一致
         val cases: List<(FakeKomgaApi) -> KomgaSource> = listOf(
             { fake -> KomgaSource(api = fake, config = config, progressStore = InMemoryProgressStore()) },
             { fake ->
@@ -226,7 +227,8 @@ class KomgaSourceTest {
         cases.forEachIndexed { index, build ->
             val fake = api(pageSize = 2)
             val src = build(fake)
-            val container = if (index == 0) booksCategory else null
+            val container = if (index == 0) booksCategory else src.startLayer()
+            assertEquals("起点层就是「书籍」那一类", booksCategory, container)
 
             val all = src.listEntries(container, SortMode.NAME)
             assertTrue(
@@ -253,8 +255,8 @@ class KomgaSourceTest {
 
     @Test
     fun `起始路径是阅读过时 首屏按页直取 只请求一次`() = runBlocking<Unit> {
-        // containerId == null 就是连接配置指定的那一层（`/read` 固定最近阅读倒序、本地不重排），
-        // 首屏可以直接问服务器要一页。拿掉起始路径分派 ⇒ 退回整层枚举（pageSize=1 时请求数 > 1）。
+        // 起点层（`/read` 映射成「阅读过」分类）固定最近阅读倒序、本地不重排，
+        // 首屏可以直接问服务器要一页。拿掉起点层映射 ⇒ 退回整层枚举（pageSize=1 时请求数 > 1）。
         val fake = api(pageSize = 1)
         fake.setServerProgress("b1", page = 1)
         fake.setServerProgress("b2", page = 1)
@@ -264,7 +266,8 @@ class KomgaSourceTest {
             progressStore = InMemoryProgressStore(),
         )
 
-        val first = src.listEntriesPage(null, SortMode.NAME, page = 0, size = 1)
+        assertEquals(readCategory, src.startLayer())
+        val first = src.listEntriesPage(src.startLayer()!!, SortMode.NAME, page = 0, size = 1)
 
         assertEquals("只发一次请求（不是整层循环）", 1, fake.bookListQueries.size)
         assertEquals(KomgaSort.FOR_READ_BOOKS, fake.bookListQueries.single().second)
@@ -286,7 +289,7 @@ class KomgaSourceTest {
             progressStore = InMemoryProgressStore(),
         )
 
-        booksStart.listEntriesPage(null, SortMode.MODIFIED_TIME, page = 0, size = 2)
+        booksStart.listEntriesPage(booksStart.startLayer()!!, SortMode.MODIFIED_TIME, page = 0, size = 2)
         assertEquals(
             "起始路径是「书籍」时按修改时间直取全部书（不是整层枚举）",
             listOf(KomgaBookQuery.All to "lastModifiedDate,desc"),
@@ -294,7 +297,7 @@ class KomgaSourceTest {
         )
 
         fake.bookListQueries.clear()
-        seriesStart.listEntriesPage(null, SortMode.RELEASE_TIME, page = 0, size = 2)
+        seriesStart.listEntriesPage(seriesStart.startLayer()!!, SortMode.RELEASE_TIME, page = 0, size = 2)
         assertEquals(
             "起始路径是某系列时按发布时间直取该系列的书",
             listOf(KomgaBookQuery.Series("s1") to "metadata.releaseDate,desc"),
@@ -303,38 +306,40 @@ class KomgaSourceTest {
     }
 
     @Test
-    fun `起始路径正好是某一类时 那一项标成起点层`() = runBlocking<Unit> {
+    fun `起始路径正好是某一类时 起点层就是那一类`() = runBlocking<Unit> {
         // 否则菜单里那一项与起点层是同一屏内容 ⇒ 会压出内容相同的一层
         val src = KomgaSource(
             api = api(),
             config = config.copy(browsePath = "/series"),
             progressStore = InMemoryProgressStore(),
         )
-        val top = src.topLevelEntries(SortMode.NAME)
+        assertEquals("起点层 = 起始路径那一类", seriesCategory, src.startLayer())
+        // 根层仍是四入口：它与起点层是两件事（这里由 startLayer 认出来，不靠根层条目标记）
         assertEquals(
-            "只有与起始路径同义的那一类标上",
-            listOf(seriesCategory),
-            top.entries.filter { it.isStartLayer }.map { it.entry.id },
+            "根层与起始路径无关",
+            listOf(collectionsCategory, seriesCategory, booksCategory, readCategory),
+            src.rootListing(SortMode.NAME).map { it.id },
         )
     }
 
     @Test
-    fun `顶层地址：默认起始路径就是根容器 其余路径用分类根`() = runBlocking<Unit> {
-        // 分类根（`.../cat`）：四入口那一屏自己的地址——起始路径不默认时，根容器成了那一处的列表，
-        // 菜单的 `/` 要靠它才回得到四入口屏
-        val categoryRoot = KomgaIds.categoryRootId(prefix)
+    fun `根层恒为四入口 与起始路径无关`() = runBlocking<Unit> {
         val byDefault = source(api())
-        assertEquals("默认 `/`：那一屏就是根容器", null, byDefault.topLevelEntries(SortMode.NAME).containerId)
         val series = KomgaSource(
             api = api(),
             config = config.copy(browsePath = "/series"),
             progressStore = InMemoryProgressStore(),
         )
-        assertEquals(categoryRoot, series.topLevelEntries(SortMode.NAME).containerId)
-        // 那个地址真的能打开：列出的就是四入口（本 app 造的这一屏，不是服务器的对象）
+        val four = listOf("收藏", "系列", "书籍", "阅读过")
+
+        assertEquals("默认 `/`：根层 = 四入口", four, byDefault.listEntries(null, SortMode.NAME).map { it.name })
+        assertEquals("起始路径不默认时根层仍是四入口", four, series.listEntries(null, SortMode.NAME).map { it.name })
+        assertEquals("同步访问器给出的也是四入口", four, series.cachedRootListing()?.map { it.name })
+        // 旧会话落盘的返回路径里可能带着分类根地址（`.../cat`，本 app 造的地址）：
+        // 升级后启动恢复照旧列得出四入口
         assertEquals(
             listOf("收藏", "系列", "书籍", "阅读过"),
-            series.listEntries(categoryRoot, SortMode.NAME).map { it.name },
+            series.listEntries(KomgaIds.categoryRootId(prefix), SortMode.NAME).map { it.name },
         )
     }
 
@@ -600,7 +605,7 @@ class KomgaSourceTest {
     }
 
     @Test
-    fun `起始路径决定根层落点 系列与收藏容器都能当起点`() = runBlocking<Unit> {
+    fun `起始路径决定起点层 系列与收藏容器都能当起点`() = runBlocking<Unit> {
         val fake = api()
         val seriesStart = KomgaSource(
             api = fake,
@@ -613,12 +618,14 @@ class KomgaSourceTest {
             progressStore = InMemoryProgressStore(),
         )
 
-        // `/series/s1` → 根层直接是该系列的书（书 id 仍带系列）
-        val books = seriesStart.listEntries(null, SortMode.NAME)
+        // `/series/s1` → 起点层直接是该系列的书（书 id 仍带系列）
+        assertEquals(KomgaIds.seriesId(prefix, "s1"), seriesStart.startLayer())
+        val books = seriesStart.listEntries(seriesStart.startLayer()!!, SortMode.NAME)
         assertEquals(listOf("Vol 1", "Vol 2", "Vol 10"), books.map { it.name })
         assertEquals(prefix + "/series/s1/book/b1", books.first().id)
-        // `/collections/c1` → 根层直接是该收藏的系列
-        val series = collectionStart.listEntries(null, SortMode.NAME)
+        // `/collections/c1` → 起点层直接是该收藏的系列
+        assertEquals(collectionC1, collectionStart.startLayer())
+        val series = collectionStart.listEntries(collectionStart.startLayer()!!, SortMode.NAME)
         assertEquals(listOf("Series A", "Series B"), series.map { it.name })
     }
 
@@ -631,11 +638,15 @@ class KomgaSourceTest {
             progressStore = InMemoryProgressStore(),
         )
 
-        assertEquals(listOf("Series A", "Series B"), src.listEntries(null, SortMode.NAME).map { it.name })
+        assertEquals("中文段照旧认得出起点层", collectionC1, src.startLayer())
+        assertEquals(
+            listOf("Series A", "Series B"),
+            src.listEntries(src.startLayer()!!, SortMode.NAME).map { it.name },
+        )
     }
 
     @Test
-    fun `起始路径是书籍或阅读过时 根层直接是对应列表`() = runBlocking<Unit> {
+    fun `起始路径是书籍或阅读过时 起点层直接是对应列表`() = runBlocking<Unit> {
         val fake = api()
         fake.setServerProgress("b1", page = 1)
 
@@ -647,9 +658,15 @@ class KomgaSourceTest {
             progressStore = InMemoryProgressStore(),
         )
 
-        assertEquals(5, booksStart.listEntries(null, SortMode.NAME).size)
-        assertEquals(listOf("Vol 1"), readStart.listEntries(null, SortMode.NAME).map { it.name })
-        assertEquals(listOf("Collection One"), collectionsStart.listEntries(null, SortMode.NAME).map { it.name })
+        assertEquals(booksCategory, booksStart.startLayer())
+        assertEquals(readCategory, readStart.startLayer())
+        assertEquals(collectionsCategory, collectionsStart.startLayer())
+        assertEquals(5, booksStart.listEntries(booksStart.startLayer()!!, SortMode.NAME).size)
+        assertEquals(listOf("Vol 1"), readStart.listEntries(readStart.startLayer()!!, SortMode.NAME).map { it.name })
+        assertEquals(
+            listOf("Collection One"),
+            collectionsStart.listEntries(collectionsStart.startLayer()!!, SortMode.NAME).map { it.name },
+        )
     }
 
     @Test
@@ -660,7 +677,19 @@ class KomgaSourceTest {
             progressStore = InMemoryProgressStore(),
         )
 
+        assertNull("非法路径没有起点层（就是根层）", src.startLayer())
         assertEquals(listOf("收藏", "系列", "书籍", "阅读过"), src.listEntries(null, SortMode.NAME).map { it.name })
+    }
+
+    /**
+     * `maxPageSize` 的前置条件（SPEC「按页取一组的条件」）：上限不得小于调用方一页的长度
+     *（`BrowsePageLoader` 的 `BROWSE_PAGE_SIZE`，调用方的夹法兜底会把 `size` 顶到一页）。
+     * 文件源由共享契约用例钉，Komga 在这里钉。
+     */
+    @Test
+    fun `一次取数上限不小于调用方一页长度`() {
+        assertTrue("服务器页上限必须容得下一整页", KOMGA_PAGE_SIZE >= BROWSE_PAGE_SIZE)
+        assertTrue("来源给出的上限就是服务器页上限", source().maxPageSize >= BROWSE_PAGE_SIZE)
     }
 
     @Test
