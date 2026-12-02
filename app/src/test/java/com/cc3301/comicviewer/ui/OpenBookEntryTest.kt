@@ -2,6 +2,7 @@ package com.cc3301.comicviewer.ui
 
 import androidx.test.core.app.ApplicationProvider
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.BookOpening
 import com.cc3301.comicviewer.core.source.DocumentTreeSource
 import com.cc3301.comicviewer.core.source.FakeTreeBackend
@@ -148,7 +149,7 @@ class OpenBookEntryTest {
         val gate = CompletableDeferred<Unit>()
         val started = CompletableDeferred<Unit>()
         val slow = object : Source by base {
-            override suspend fun openBook(bookId: String): BookHandle {
+            override suspend fun openBook(bookId: String): BookOpenResult {
                 started.complete(Unit) // 工作开跑 ⇒ 这次请求的世代号必然已经领过
                 gate.await() // 卡住它：让它一直处于「在飞」
                 return base.openBook(bookId)
@@ -187,10 +188,25 @@ class OpenBookEntryTest {
     }
 
     @Test
+    fun `不是一本书 不交前置也不让阅读页白等`() = runBlocking {
+        // 不是一本书是结果类型（不是异常）：前置不会到货，因此必须退役这次登记——
+        // 否则阅读页会为一份永远不来的前置白等到 1.5s 上限，才走自己的那次打开并给固定提示。
+        val notABook = object : Source by source() {
+            override suspend fun openBook(bookId: String): BookOpenResult = BookOpenResult.NotABook
+        }
+
+        val (navigated, delivered) = openEntry(this, notABook)
+
+        assertTrue("照旧导航进阅读页（那里给固定提示）", navigated)
+        assertNull("不是一本书：不交前置", delivered)
+        assertFalse("也不留「还在飞」给阅读页白等到上限", slot.isInFlight(7, "root"))
+    }
+
+    @Test
     fun `前置失败不入槽 也不挡导航`() = runBlocking {
         // 前置失败不是错误：阅读页到点自己开书（那里有加载态、失败提示与重试）
         val failing = object : Source by source() {
-            override suspend fun openBook(bookId: String): BookHandle = throw IllegalStateException("来源挂了")
+            override suspend fun openBook(bookId: String): BookOpenResult = throw IllegalStateException("来源挂了")
         }
 
         val (navigated, delivered) = openEntry(this, failing)

@@ -10,9 +10,9 @@ import com.cc3301.comicviewer.core.nav.LastBrowsing
 import com.cc3301.comicviewer.core.nav.LastRead
 import com.cc3301.comicviewer.core.nav.LastTopLevel
 import com.cc3301.comicviewer.core.nav.StartupTarget
+import com.cc3301.comicviewer.core.source.BookOpenResult
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.SortMode
-import com.cc3301.comicviewer.core.source.isNotABook
 import com.cc3301.comicviewer.ui.AppSettings
 import com.cc3301.comicviewer.ui.BrowseScrollLayer
 import com.cc3301.comicviewer.ui.ForwardEntryScrollResets
@@ -826,12 +826,12 @@ private const val NOTICE_BACK_TO_HOME = "上次阅读的书已不是一个可读
  * 启动还原「上次阅读的书」前的可读性判定（由 [StartupReadFallbackTest] 锁定）。
  *
  * 为什么需要：把「本层有子目录/压缩包」的目录由书改判为容器——**上一版落盘的** `lastRead.bookId`
- * 完全可能正指向这样一个目录（或已被删除/改名的文件）。旧路径直接把它当书打开：`openBook` 抛
- * `IllegalArgumentException`，文本形如「不是一本书：<本机绝对路径>」，界面把这行原文显示给用户，
- * 人还停在阅读器里没有下一步。因此在**导航之前**先试开一次：
+ * 完全可能正指向这样一个目录（或已被删除/改名的文件）。旧路径直接把它当书打开，失败文本形如
+ * 「不是一本书：<本机绝对路径>」，界面把这行原文显示给用户，人还停在阅读器里没有下一步。
+ * 因此在**导航之前**先试开一次：
  * - 能开 → 照旧进阅读器。**0 页的书也算能开**（空/坏压缩包是书，件内确实没有图片）——界面按
  *   `pageCount == 0` 显示中文空态，不在这里拦；
- * - 抛 [IllegalArgumentException]（不是书 / 越界：目录已被改判为容器、文件已删）→ **回落到浏览层**：
+ * - 得 [BookOpenResult.NotABook]（不是书 / 越界：目录已被改判为容器、文件已删）→ **回落到浏览层**：
  *   优先「上次停留的位置」（与阅读器入口一致：阅读器下面本来就压着它），没有可用位置就用这个 id 自己
  *   ——AC 场景里它正是那个「已变成容器的目录」，点开就是它的条目列表（只有它现在真能当容器列出来时才用它，
  *   否则回落到首页：把一个列不出来的层交给浏览页，只会再报一次错）；
@@ -857,10 +857,8 @@ internal suspend fun resolveStartupRead(
     lastBrowsing: LastBrowsing?,
 ): StartupReadOutcome {
     val attempt = withContext(Dispatchers.IO) { catchingNonCancellation { source.openBook(lastRead.bookId) } }
-    if (attempt.isSuccess) return StartupReadOutcome(StartupTarget.OpenReader(lastRead))
-    val failure = attempt.exceptionOrNull()
-    // 只有「不是一本书」才回落（判据只有一处：[isNotABook]）：暂时性失败照旧交给阅读器的重试界面
-    if (failure == null || !isNotABook(failure)) return StartupReadOutcome(StartupTarget.OpenReader(lastRead))
+    // 只有「不是一本书」才回落（判据只有一处：结果类型）：暂时性失败照旧交给阅读器的重试界面
+    if (attempt.getOrNull() !is BookOpenResult.NotABook) return StartupReadOutcome(StartupTarget.OpenReader(lastRead))
     lastBrowsing?.takeIf { it.connId == lastRead.connId }
         ?.let { return StartupReadOutcome(StartupTarget.OpenBrowser(it), NOTICE_BACK_TO_BROWSING) }
     // 没有可用的浏览位置：只有这个 id 现在真能列出来（= 它已变成一个容器）才拿它当落点

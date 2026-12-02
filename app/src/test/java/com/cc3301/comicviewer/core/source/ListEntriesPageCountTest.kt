@@ -107,10 +107,10 @@ class ListEntriesPageCountTest {
         // 打开书才付出读包内条目的代价，且页数照旧准确。
         // alpha 是容器，打开它只读**本层**图片（extra.cbz 不再并入）；点本层的压缩包才是那本书自己的页数
         val alpha = listed.first { it.name == "alpha" }
-        assertEquals(1, source.openBook(alpha.id).pageCount)
+        assertEquals(1, openedBook(source, alpha.id).pageCount)
         val extra = source.listEntries(alpha.id, SortMode.NAME).first { it.name == "extra.cbz" }
-        assertEquals(2, source.openBook(extra.id).pageCount)
-        assertEquals(2, source.openBook(listed.first { it.name == "top.cbz" }.id).pageCount)
+        assertEquals(2, openedBook(source, extra.id).pageCount)
+        assertEquals(2, openedBook(source, listed.first { it.name == "top.cbz" }.id).pageCount)
         assertTrue("页数由打开书时的包内条目得出", backend.readPaths.any { it == "/alpha/extra.cbz" })
     }
 

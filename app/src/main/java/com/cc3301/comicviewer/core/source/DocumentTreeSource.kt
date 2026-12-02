@@ -671,15 +671,13 @@ class DocumentTreeSource(
         PerfTiming.log { SourceDiagnostics.coverCacheClearLine(this, reason, cleared.entries, cleared.bytes) }
     }
 
-    override suspend fun openBook(bookId: String): BookHandle {
+    override suspend fun openBook(bookId: String): BookOpenResult {
         val startedNanos = System.nanoTime()
-        val book = readWithinDeadline("打开", bookId) { resolvedBookOf(bookId) }
-        // 空页：压缩包是书但包里没有图片（空包/坏包/只装文本）→ 给出 0 页句柄，界面照 pageCount == 0
-        // 显示中文空态（不是一直转圈）；目录本层没有图片则它从不是一本书（容器），仍按既有契约拒绝。
-        if (book.pages.isEmpty() && !book.node.isArchiveFile()) throw IllegalArgumentException("不是一本书：$bookId")
+        // 目录本层没有图片、id 越界/已删：不是一本书（容器），按结果类型返回，调用方不必解析异常文本。
+        val book = readWithinDeadline("打开", bookId) { resolvedBookOrNull(bookId) } ?: return BookOpenResult.NotABook
         val pages = book.pages
         PerfTiming.log { "openBook id=$bookId pages=${pages.size} ms=${(System.nanoTime() - startedNanos) / 1_000_000}" }
-        return object : BookHandle {
+        val handle = object : BookHandle {
             override val id: String = bookId
             override val pageCount: Int = pages.size
             override suspend fun loadPage(index: Int): PageData {
@@ -702,6 +700,9 @@ class DocumentTreeSource(
                 return readWithinDeadline("取第 " + (index + 1) + " 页页头", bookId) { page.head(maxBytes) }
             }
         }
+        // 空页：压缩包是书但包里没有图片（空包/坏包/只装文本）→ EmptyBook + 0 页句柄，
+        // 界面照 pageCount == 0 显示中文空态（不是一直转圈）。
+        return if (pages.isEmpty()) BookOpenResult.EmptyBook(handle) else BookOpenResult.Opened(handle)
     }
 
     /**
@@ -855,12 +856,17 @@ class DocumentTreeSource(
         else -> emptyList()
     }
 
-    /** 一个被打开的节点 + 它的页序列（[resolvedBookOf] 里一次 resolve 同时给出两者） */
+    /** 一个被打开的节点 + 它的页序列（[resolvedBookOrNull] 里一次 resolve 同时给出两者） */
     private class ResolvedBook(val node: FsNode, val pages: List<PageRef>)
 
-    private fun resolvedBookOf(bookId: String): ResolvedBook {
-        val node = resolveNode(bookId)
-        return ResolvedBook(node, pagesOfBook(node))
+    /**
+     * 这本书的节点与页序列；节点解析不到（越界/已删）、或目录本层没有图片（容器）时返回 null = 不是一本书。
+     * 压缩包是书：包里没有图片也是书（[ResolvedBook.pages] 为空）。
+     */
+    private fun resolvedBookOrNull(bookId: String): ResolvedBook? {
+        val node = resolve(bookId) ?: return null
+        val pages = pagesOfBook(node)
+        return if (pages.isEmpty() && !node.isArchiveFile()) null else ResolvedBook(node, pages)
     }
 
     private fun listFilesSorted(dir: FsNode, keep: (FsNode) -> Boolean): List<FsNode> =

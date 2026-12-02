@@ -3,6 +3,7 @@ package com.cc3301.comicviewer.ui
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
 import com.cc3301.comicviewer.core.nav.LastRead
 import com.cc3301.comicviewer.core.source.BookHandle
+import com.cc3301.comicviewer.core.source.BookLanding
 import com.cc3301.comicviewer.core.source.BookOpening
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.openBookAtLanding
@@ -319,7 +320,8 @@ internal class ReaderPrelude {
  * 兜底那条路可能**没有任何入口读过**（进程被杀后系统还原回退栈、阅读页自己重建），
  * 因此它必须就地读。
  *
- * 打开失败**照旧冒出去**（阅读页有自己的失败提示与重试）；落地写失败在 [landReaderEntry] 里被吞掉。
+ * 不是一本书作为结果返回（阅读页给固定提示），其余打开失败照旧冒出去（阅读页有自己的失败提示与重试）；
+ * 落地写失败在 [landReaderEntry] 里被吞掉。
  */
 internal suspend fun openAndLandReaderEntry(
     requests: OpenBookRequests,
@@ -328,7 +330,7 @@ internal suspend fun openAndLandReaderEntry(
     bookId: String,
     /** 前置槽里那份；null = 兜底分支（前置超时/失败或其它入口），由本函数自己开书 */
     prelude: BookOpening?,
-): BookOpening {
+): BookLanding {
     // 票号在**开书之前**领：票号表达的是「这是第几次切进阅读页」，必须按**发起顺序**
     // 而不按**完成顺序**。先开书、后领号时（兜底分支的开书是可能阻塞的来源调用，慢来源上可达秒级）——
     // 切进 A 后马上（或稍后）切进 B 时，A 的开书若比 B 晚结束就会领到**更大**的号，
@@ -337,9 +339,12 @@ internal suspend fun openAndLandReaderEntry(
     // 落地那句仍用同一个号：领号与落地之间不再有别的领号点插进来（本函数是唯一生产领号点）。
     val ticket = requests.issueLanding()
     // 「始终从第一页打开」的判据（本文件唯一读点，见上面 KDoc）：它在 `?:` 右边 ⇒ 只有兜底那一路会真去读
-    val opening = prelude ?: fallbackOpening(source, bookId, AppSettings.alwaysOpenFirstPage)
+    val landing = prelude?.let { BookLanding.Opened(it) }
+        ?: fallbackOpening(source, bookId, AppSettings.alwaysOpenFirstPage)
+    // 不是一本书：没有落点可落，记录保持原样（与打开失败时不落地一致）
+    if (landing !is BookLanding.Opened) return landing
     landReaderEntry(requests, connId, bookId, ticket)
-    return opening
+    return landing
 }
 
 /**
@@ -352,7 +357,7 @@ internal suspend fun openAndLandReaderEntry(
  * 不在这一处切 IO 就会把主线程卡在网络上（ANR 风险）。切在**阻塞调用自己这一层**而不是调用方，
  * 任何入口调 [openAndLandReaderEntry] 都受保护（落地那半截的 IO + NonCancellable 见 [landReaderEntry]）。
  */
-private suspend fun fallbackOpening(source: Source, bookId: String, alwaysFirstPage: Boolean): BookOpening =
+private suspend fun fallbackOpening(source: Source, bookId: String, alwaysFirstPage: Boolean): BookLanding =
     withContext(Dispatchers.IO) {
         openBookAtLanding(source, bookId, alwaysFirstPage)
     }
@@ -420,6 +425,7 @@ internal fun applyReaderEntry(
  * 打开成功但首帧算不出来时，正确结果是「照常进阅读页」（那里有失败提示与重试），而不是把人留在书柜页。
  *
  * 0 页的书不解码（`ReaderScreen` 对它显示空态而非页面，解码只会白跑）。
+ * 不是一本书返回 null：不交前置，阅读页自己开书并给固定提示。
  */
 internal suspend fun preloadReaderOpening(
     source: Source,
@@ -427,8 +433,12 @@ internal suspend fun preloadReaderOpening(
     alwaysFirstPage: Boolean,
     targetWidthPx: Int,
     decodePage: suspend (BookHandle, Int, Int) -> Unit,
-): BookOpening {
-    val opening = openBookAtLanding(source, bookId, alwaysFirstPage)
+): BookOpening? {
+    val opening = when (val landing = openBookAtLanding(source, bookId, alwaysFirstPage)) {
+        is BookLanding.Opened -> landing.opening
+        // 不是一本书：不交半份前置，阅读页自己开书并给固定提示（与前置失败同一条路）
+        BookLanding.NotABook -> return null
+    }
     for (index in preloadPageIndices(opening.startIndex, opening.handle.pageCount)) {
         val decoded = catchingNonCancellation { decodePage(opening.handle, index, targetWidthPx) }
         if (decoded.isFailure) break
@@ -484,15 +494,17 @@ internal suspend fun enterReaderThenPreload(
             } else {
                 // 宽度在开跑这一刻读（见上：调用点可能在首帧布局之前）
                 val widthPx = targetWidthPx()
-                try {
+                val preloaded = try {
                     withContext(dispatcher) { preloadReaderOpening(src, bookId, alwaysFirstPage, widthPx, decodePage) }
                 } catch (c: CancellationException) {
                     prelude.end(connId, bookId, generation) // 被取消：阅读页不再等这份不会到的前置
                     throw c
                 } catch (t: Throwable) {
-                    prelude.end(connId, bookId, generation) // 失败也不交半份：阅读页改走自己的那一次打开
                     null
                 }
+                // 失败 / 不是一本书：不会有前置到货，退役这次登记，阅读页别为此白等到上限
+                if (preloaded == null) prelude.end(connId, bookId, generation)
+                preloaded
             }
         },
         onReady = { opening ->
@@ -573,7 +585,7 @@ internal suspend fun openReaderForLanding(
     bookId: String,
     /** 组合期已经取到的那一份；null = 由本入口自己等（有界） */
     taken: BookOpening? = null,
-): BookOpening {
+): BookLanding {
     val entry = taken ?: takeReaderPreludeForOpen(preludeSlot, connId, bookId)
     return openAndLandReaderEntry(requests, source, connId, bookId, entry)
 }

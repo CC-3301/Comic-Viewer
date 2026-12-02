@@ -49,12 +49,14 @@ class DocumentTreeContainerContentsTest {
         val entries = source.listEntries(a.id, SortMode.NAME)
         assertEquals(listOf("B.cbz", "C.cbz"), entries.map { it.name })
         assertTrue("压缩包条目仍是书", entries.all { it.isBook })
-        assertEquals(10, source.openBook(entries.first { it.name == "B.cbz" }.id).pageCount)
-        assertEquals(20, source.openBook(entries.first { it.name == "C.cbz" }.id).pageCount)
-        assertThrows(
-            "维护者现象「打开 A = B+C 30 页」必须不可达",
-            IllegalArgumentException::class.java,
-        ) { kotlinx.coroutines.runBlocking { source.openBook(a.id) } }
+        assertEquals(10, openedBook(source, entries.first { it.name == "B.cbz" }.id).pageCount)
+        assertEquals(20, openedBook(source, entries.first { it.name == "C.cbz" }.id).pageCount)
+        assertEquals(
+            "维护者现象「打开 A = B+C 30 页」必须不可达：容器不是一本书",
+            BookOpenResult.NotABook,
+            source.openBook(a.id),
+        )
+        assertEquals("越界/已删的引用同样不是书（不抛异常）", BookOpenResult.NotABook, source.openBook(a.id + "/nope"))
     }
 
     @Test
@@ -75,10 +77,10 @@ class DocumentTreeContainerContentsTest {
         )
         val firstImage = entries.first { it.name == "cover001.jpg" }
         val secondImage = entries.first { it.name == "cover002.jpg" }
-        assertEquals("本层图片可读：从该张连读到本层末图", 2, source.openBook(firstImage.id).pageCount)
-        assertEquals(1, source.openBook(secondImage.id).pageCount)
-        assertEquals("子目录条目可选，且各自是本层读数", 10, source.openBook(entries.first { it.name == "B" }.id).pageCount)
-        assertEquals(20, source.openBook(entries.first { it.name == "C" }.id).pageCount)
+        assertEquals("本层图片可读：从该张连读到本层末图", 2, openedBook(source, firstImage.id).pageCount)
+        assertEquals(1, openedBook(source, secondImage.id).pageCount)
+        assertEquals("子目录条目可选，且各自是本层读数", 10, openedBook(source, entries.first { it.name == "B" }.id).pageCount)
+        assertEquals(20, openedBook(source, entries.first { it.name == "C" }.id).pageCount)
     }
 
     @Test
@@ -94,9 +96,9 @@ class DocumentTreeContainerContentsTest {
 
         val entries = source.listEntries(a.id, SortMode.NAME)
         assertEquals(listOf("bonus.cbz", "cover.jpg"), entries.map { it.name })
-        assertEquals("压缩包是独立的一本", 3, source.openBook(entries.first { it.name == "bonus.cbz" }.id).pageCount)
+        assertEquals("压缩包是独立的一本", 3, openedBook(source, entries.first { it.name == "bonus.cbz" }.id).pageCount)
         // 直接打开这个目录（既有的「目录本层图片可读」口径）：只读本层图片，不并入压缩包
-        assertEquals(1, source.openBook(a.id).pageCount)
+        assertEquals(1, openedBook(source, a.id).pageCount)
     }
 
     @Test
@@ -112,7 +114,7 @@ class DocumentTreeContainerContentsTest {
         // 从该图连读到本层末图；落点与进度都记在这张图自己的键下（openBookAtLanding → readProgress(bookId)）
         assertEquals(File(root, "A/cover003.jpg").absolutePath, third.id)
         source.writeProgress(third.id, 1, 3)
-        val opening = openBookAtLanding(source, third.id, alwaysFirstPage = false)
+        val opening = openedLanding(source, third.id, alwaysFirstPage = false)
 
         assertEquals("从该图连读到本层末图共 3 页", 3, opening.handle.pageCount)
         assertEquals("落点 = 这张图自己的进度（与本层其他图、与容器 id 都无关）", 1, opening.startIndex)
@@ -136,11 +138,12 @@ class DocumentTreeContainerContentsTest {
         assertTrue("枚举期不给页数（票 #36）", entries.all { it.pageCount == null })
         assertEquals("列本层 1 次：不为页数逐包开包", mapOf("/A" to 1), backend.childrenCalls)
         assertEquals("枚举期一个字节都不读", emptyList<String>(), backend.readPaths)
-        assertThrows(
+        assertEquals(
             "打开 A 不会产出 1000 页（容器不是一本书）",
-            IllegalArgumentException::class.java,
-        ) { kotlinx.coroutines.runBlocking { source.openBook(a.id) } }
-        assertEquals("点一个只读那一个的 10 页", 10, source.openBook(entries.first().id).pageCount)
+            BookOpenResult.NotABook,
+            source.openBook(a.id),
+        )
+        assertEquals("点一个只读那一个的 10 页", 10, openedBook(source, entries.first().id).pageCount)
     }
 
     @Test
@@ -157,11 +160,12 @@ class DocumentTreeContainerContentsTest {
         assertEquals("条目数 = 子目录数", 100, entries.size)
         assertTrue(entries.all { it.isBook })
         assertTrue("枚举期不给页数（票 #36）", entries.all { it.pageCount == null })
-        assertThrows(
+        assertEquals(
             "进入 A 不会产出 1000 页（容器不是一本书）",
-            IllegalArgumentException::class.java,
-        ) { kotlinx.coroutines.runBlocking { source.openBook(a.id) } }
-        assertEquals("点一个只读那一个的 10 页", 10, source.openBook(entries.first().id).pageCount)
+            BookOpenResult.NotABook,
+            source.openBook(a.id),
+        )
+        assertEquals("点一个只读那一个的 10 页", 10, openedBook(source, entries.first().id).pageCount)
     }
 
     @Test
@@ -203,7 +207,7 @@ class DocumentTreeContainerContentsTest {
         assertEquals(
             "包内套一层书名目录是常见布局：只取顶层会让真实压缩包变 0 页，因此包内保持全深度收集",
             30,
-            source.openBook(book.id).pageCount,
+            openedBook(source, book.id).pageCount,
         )
     }
 
@@ -216,7 +220,7 @@ class DocumentTreeContainerContentsTest {
         val book = source.listEntries(null, SortMode.NAME).single()
 
         assertTrue("压缩包不看内容就算书（枚举期不读包内条目，票 #36）", book.isBook)
-        assertEquals("打开得到 0 页：阅读器的 `pageCount == 0` 分支给出中文空态，不是一直转圈", 0, source.openBook(book.id).pageCount)
+        assertEquals("打开得到 0 页：阅读器的 `pageCount == 0` 分支给出中文空态，不是一直转圈", 0, openedBook(source, book.id).pageCount)
     }
 
     // ---------- helper ----------

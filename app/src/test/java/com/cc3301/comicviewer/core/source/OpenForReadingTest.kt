@@ -37,9 +37,9 @@ class OpenForReadingTest {
         val source = source()
         store.write("root/a", 2, 3) // A 读到第 3 页
 
-        assertEquals("A：开关开启固定第 1 页", 0, openBookAtLanding(source, "root/a", alwaysFirstPage = true).startIndex)
-        assertEquals("B：第 1 页，A 的第 3 页不得带过来", 0, openBookAtLanding(source, "root/b", alwaysFirstPage = true).startIndex)
-        assertEquals("换回 A：B 读过什么都不影响", 0, openBookAtLanding(source, "root/a", alwaysFirstPage = true).startIndex)
+        assertEquals("A：开关开启固定第 1 页", 0, openedLanding(source, "root/a", alwaysFirstPage = true).startIndex)
+        assertEquals("B：第 1 页，A 的第 3 页不得带过来", 0, openedLanding(source, "root/b", alwaysFirstPage = true).startIndex)
+        assertEquals("换回 A：B 读过什么都不影响", 0, openedLanding(source, "root/a", alwaysFirstPage = true).startIndex)
 
         assertEquals("打开不改写落盘进度（写点在阅读中与离开阅读页）", 2, store.read("root/a")!!.pageIndex)
         assertNull("没读过的书打开也不留记录（浏览页上不得平白出现进度条）", store.read("root/b"))
@@ -51,9 +51,9 @@ class OpenForReadingTest {
         store.write("root/a", 2, 3)
         store.write("root/b", 1, 2)
 
-        assertEquals("A 回自己的第 3 页", 2, openBookAtLanding(source, "root/a", alwaysFirstPage = false).startIndex)
-        assertEquals("B 回自己的第 2 页（不串 A 的页位）", 1, openBookAtLanding(source, "root/b", alwaysFirstPage = false).startIndex)
-        assertEquals("再换回 A 仍是 A 自己的页位", 2, openBookAtLanding(source, "root/a", alwaysFirstPage = false).startIndex)
+        assertEquals("A 回自己的第 3 页", 2, openedLanding(source, "root/a", alwaysFirstPage = false).startIndex)
+        assertEquals("B 回自己的第 2 页（不串 A 的页位）", 1, openedLanding(source, "root/b", alwaysFirstPage = false).startIndex)
+        assertEquals("再换回 A 仍是 A 自己的页位", 2, openedLanding(source, "root/a", alwaysFirstPage = false).startIndex)
 
         assertEquals("打开不改写进度", 2, store.read("root/a")!!.pageIndex)
         assertEquals("换书也不改写另一本的进度", 1, store.read("root/b")!!.pageIndex)
@@ -63,7 +63,7 @@ class OpenForReadingTest {
     fun `未读的书从第1页开始 且不落盘`() = runTest {
         val source = source()
 
-        assertEquals(0, openBookAtLanding(source, "root/b", alwaysFirstPage = false).startIndex)
+        assertEquals(0, openedLanding(source, "root/b", alwaysFirstPage = false).startIndex)
         assertNull("打开不写进度（写点在阅读中与离开阅读页）", store.read("root/b"))
     }
 
@@ -71,7 +71,7 @@ class OpenForReadingTest {
     fun `句柄与页数都是被打开的那本书的`() = runTest {
         val source = source()
 
-        val b = openBookAtLanding(source, "root/b", alwaysFirstPage = false)
+        val b = openedLanding(source, "root/b", alwaysFirstPage = false)
 
         assertEquals("root/b", b.handle.id)
         assertEquals("页数取新书：A=3 页不得带过来", 2, b.handle.pageCount)
