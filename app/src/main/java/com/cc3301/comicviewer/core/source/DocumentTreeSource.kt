@@ -835,7 +835,7 @@ class DocumentTreeSource(
 
     // ---------- 内部 ----------
 
-    /** 越界/无效 id 的唯一防护点（后端 resolve 返回 null 即拒绝） */
+    /** 列目录等调用方拒绝越界/无效 id 的入口（后端 resolve 返回 null 即抛）；打开书走 [resolvedBookOrNull]，按结果类型给 NotABook */
     private fun resolveNode(id: String?): FsNode =
         if (id == null) rootNode else resolve(id) ?: throw IllegalArgumentException("无效或越界引用：$id")
 

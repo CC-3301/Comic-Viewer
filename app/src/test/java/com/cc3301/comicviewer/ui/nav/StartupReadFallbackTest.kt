@@ -169,8 +169,8 @@ class StartupReadFallbackTest {
     @Test
     fun `两次来源调用都切到 IO 线程（不在调用方线程上跑阻塞调用）`() = runTest {
         // 本接缝的调用方是启动 effect（Main）；本地/SAF 是 provider IPC、SMB/WebDAV 是同步 socket、
-        // Komga 是同步 HTTP——不切 IO 就不只是冷启动卡顿：主程 socket 会抛 NetworkOnMainThreadException，
-        // 而它不是 IllegalArgumentException，回落判定会在网络来源上静默失效。这里钉「两处调用都不在调用方线程上」。
+        // Komga 是同步 HTTP——不切 IO 就不只是冷启动卡顿：主线程 socket 会抛 NetworkOnMainThreadException。
+        // 那个异常不是 NotABook，回落判定不会触发；切 IO 是为了不在主线程做阻塞的来源调用。这里钉「两处调用都不在调用方线程上」。
         val delegate = emptySource()
         val threads = mutableListOf<String>()
         val recording = object : Source by delegate {
