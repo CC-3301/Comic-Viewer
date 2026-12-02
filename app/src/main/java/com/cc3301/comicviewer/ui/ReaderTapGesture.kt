@@ -89,8 +89,8 @@ internal suspend fun PointerInputScope.detectReaderTapGestures(
     /** 底边系统手势带的高（px）：带内按下不算点击（判据见 `core/touch` 的 [inBottomGestureStrip]） */
     bottomGestureStripPx: Float,
     /**
-     * 这一次按下是不是「隐藏时按下唤醒指针」的那一段：是则整段作废、不喂状态机
-     * （判据在 `core/input/PointerAutoHide.onWakeClick`，那一段的按下已被根容器消费）
+     * 这一次按下是不是「隐藏时按下唤醒指针」那一段里的：是则整段作废、不喂状态机
+     * （判据在 `core/input/PointerAutoHide.inWakeSegment`——按下那一刻成立、这一段抬起时结束）
      */
     wakeClickConsumed: () -> Boolean,
 ) {

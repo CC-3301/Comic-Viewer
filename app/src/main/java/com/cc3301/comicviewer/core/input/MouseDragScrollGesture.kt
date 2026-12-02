@@ -17,6 +17,8 @@ import kotlin.math.abs
  *   列表在顶部向下拖动时先吃掉拖拽增量。本状态机看到 [MouseDragInput.Drag.consumed] 为真即**整段让位**
  *   （本次按下不再滚动）——与内建滚动同一口径（`awaitPointerSlopOrCancellation` 一旦发现增量被别人消费
  *   就放弃整段手势），因此「顶部下拉」不会变成「又刷新又滚动」，鼠标与触摸在同一次按下里的归属也一致。
+ * - **唤醒段里的按下整段作废**（[MouseDragInput.Down.inWakeSegment]）：指针隐藏时那一次按下只唤醒指针，
+ *   本段的拖动不滚、也不给惯性。
  * - **触摸/触控笔/右键/中键一律不介入**（[MouseDragInput.Down.fromMousePrimary] 为假时整段空转）：内建滚动照旧，
  *   触摸拖动按内建滚动处理。
  * - **点击**：累计纵向位移没越过触摸斜率（[touchSlopPx]）之前不产生任何效果、也不消费增量，
@@ -60,8 +62,8 @@ class MouseDragScrollGesture(private val touchSlopPx: Float) {
             fromMousePrimary = input.fromMousePrimary
             scrolling = false
             downFocusEpoch = input.focusEpoch
-            // 按下点在边的系统手势带内：这一段整段作废（不滚、不给惯性），重新按下才算新的一段
-            if (input.systemOwnsGesture) reset()
+            // 按下点落在边的系统手势带内、或按下落在唤醒段里：这一段整段作废（不滚、不给惯性），重新按下才算新的一段
+            if (input.systemOwnsGesture || input.inWakeSegment) reset()
             emptyList()
         }
         is MouseDragInput.Drag ->
@@ -130,6 +132,8 @@ sealed interface MouseDragInput {
         val focusEpoch: Int,
         /** 按下点落在边的系统手势带内（见 [inSystemGestureBands]）= 这次按下归系统：本段整段作废，不滚也不给惯性 */
         val systemOwnsGesture: Boolean,
+        /** 按下落在「隐藏时按下唤醒指针」那一段里（判据见 `core/input/PointerAutoHide.inWakeSegment`）= 本段整段作废，不滚也不给惯性 */
+        val inWakeSegment: Boolean,
     ) : MouseDragInput
 
     /**
