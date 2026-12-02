@@ -14,36 +14,33 @@ import org.junit.Test
  *
  * 钉住的口径（spec §指针自动隐藏）：
  * 1. **停满 3 秒隐藏**：鼠标停止被承认的移动满 3 秒隐藏，计时从最后一次被承认的移动起算；
- * 2. **移动死区**：指针离上一次被承认位置不足 [DEAD_ZONE_PX] 的移动既不恢复指针、也不重置计时；
+ * 2. **移动死区**：指针离上一次被承认的位置不足 [DEAD_ZONE_PX] 的移动既不恢复指针、也不重置计时；
  *    判据是直线距离，来回摆动互相抵消、不累加；
- * 3. **点击拦截**：隐藏时的左键或右键按下恢复指针、重新开始计时，并返回 true（这一整段被消费）；
+ * 3. **起点**：还没观测到指针位置时，第一笔观测只作起点，不恢复指针、不重置计时；
+ * 4. **点击拦截**：隐藏时的左键或右键按下恢复指针、重新开始计时，并返回 true（这一整段被消费）；
  *    可见时返回 false（点击照常），也不重置计时；抬起后的下一次点击照常；
- * 4. **其他恢复**：双击放大、阅读菜单出现、跨书条出现；恢复后重新开始计时；
- * 5. **面板在场时不隐藏**：这期间触摸面板也不隐藏，退场后重新计时；
- * 6. **立即隐藏**：没有面板在场时触摸正文；
- * 7. **滚轮不参与**：判据没有滚轮这一项输入——界面对滚轮不喂任何东西，因此它既不恢复也不重置计时。
+ * 5. **其他恢复**：双击放大、阅读菜单出现、跨书条出现；恢复后重新开始计时；
+ * 6. **面板在场时不隐藏**：这期间触摸面板也不隐藏，退场后重新计时；
+ * 7. **立即隐藏**：没有面板在场时触摸正文；
+ * 8. **滚轮不参与**：判据没有滚轮这一项输入——界面对滚轮不喂任何东西，因此它既不恢复也不重置计时。
  */
 class PointerAutoHideTest {
     private var now = 0L
 
-    /** 判据只吃像素：这里的 50px 代表界面侧按 LocalDensity 把 50dp 换算后的那个值 */
-    private val pointer = PointerAutoHide(DEAD_ZONE_PX) { now }
+    private val pointer = PointerAutoHide { now }
 
-    /** 指针当前所在位置（px）：判据只看离上一次被承认位置的直线距离 */
+    /** 指针当前所在位置（px） */
     private var x = 0f
     private var y = 0f
 
-    /** 指针移到 (px, py)（px）：判据只看离上一次被承认位置的直线距离 */
+    /** 指针移到 (px, py)（px） */
     private fun moveTo(px: Float, py: Float = 0f) {
         x = px
         y = py
-        pointer.onMove(x, y)
+        pointer.onMove(x, y, DEAD_ZONE_PX)
     }
 
-    /**
-     * 指针从当前位置移动 [dx]/[dy]（px）。
-     * 第一笔只定锚、不计位移，所以判位移的用例都先落一笔当起点。
-     */
+    /** 指针从当前位置移动 [dx]/[dy]（px）；判位移的用例先落一笔当起点 */
     private fun moveBy(dx: Float, dy: Float = 0f) = moveTo(x + dx, y + dy)
 
     private fun touch() = pointer.onTouch()
@@ -113,7 +110,7 @@ class PointerAutoHideTest {
             moveTo(40f)
             moveTo(-40f)
         }
-        assertTrue("路径长度累加到 800px，但离锚点始终 40px：保持隐藏", pointer.hidden)
+        assertTrue("路径长度累加到 800px，但离上一次被承认的位置始终 40px：保持隐藏", pointer.hidden)
     }
 
     @Test
@@ -128,7 +125,7 @@ class PointerAutoHideTest {
     }
 
     @Test
-    fun `被承认的位置成为新锚点`() {
+    fun `达到死区的移动更新上一次被承认的位置`() {
         moveBy(0f)
         pass(3_000)
         assertTrue(pointer.hidden)
@@ -137,21 +134,32 @@ class PointerAutoHideTest {
         pass(3_000)
         assertTrue(pointer.hidden)
         moveBy(DEAD_ZONE_PX - 1f)
-        assertTrue("距上一次被承认位置不足死区", pointer.hidden)
+        assertTrue("距上一次被承认的位置不足死区", pointer.hidden)
         moveBy(1f)
-        assertFalse("距上一次被承认位置达到死区", pointer.hidden)
+        assertFalse("距上一次被承认的位置达到死区", pointer.hidden)
     }
 
     @Test
-    fun `隐藏时第一笔观测只定锚`() {
+    fun `还没观测到位置时第一笔只作起点`() {
         pass(3_000)
         assertTrue(pointer.hidden)
         moveBy(500f, 500f)
-        assertTrue("还没观测到位置：第一笔只定锚，不计位移", pointer.hidden)
+        assertTrue("第一笔只作起点，不算移动", pointer.hidden)
         moveBy(DEAD_ZONE_PX - 1f)
-        assertTrue("距定锚位置不足死区", pointer.hidden)
+        assertTrue("距起点不足死区", pointer.hidden)
         moveBy(1f)
-        assertFalse("距定锚位置达到死区", pointer.hidden)
+        assertFalse("距起点达到死区", pointer.hidden)
+    }
+
+    @Test
+    fun `死区按每次传入的像素判`() {
+        moveBy(0f)
+        pass(3_000)
+        assertTrue(pointer.hidden)
+        pointer.onMove(60f, 0f, 100f)
+        assertTrue("60px 不足这次传入的 100px：保持隐藏", pointer.hidden)
+        pointer.onMove(100f, 0f, 100f)
+        assertFalse("100px 达到这次传入的死区：按可见处理", pointer.hidden)
     }
 
     @Test

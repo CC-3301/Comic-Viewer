@@ -3,10 +3,7 @@ package com.cc3301.comicviewer.core.input
 /** 鼠标停止移动多久后隐藏指针（毫秒） */
 const val POINTER_HIDE_DELAY_MILLIS = 3_000L
 
-/**
- * 指针移动死区（dp）：离上一次被承认位置不足这个距离的指针移动不算移动。
- * 判据只吃像素，dp→px 由界面侧按 LocalDensity 换算后传入。
- */
+/** 指针移动死区（dp）：界面侧按密度换算成像素后交给判据 */
 const val POINTER_MOVE_DEAD_ZONE_DP = 50f
 
 /** 带按钮的面板：在场期间指针不隐藏，触摸它们也不隐藏 */
@@ -23,6 +20,9 @@ internal enum class PointerPanel {
  */
 internal data class PointerAutoHideState(val hidden: Boolean, val hideDelayMillis: Long)
 
+/** 指针上一次被承认的位置（px）：判据算的是离这里的直线距离 */
+private data class AcceptedPointerPosition(val x: Float, val y: Float)
+
 /**
  * 阅读器鼠标指针自动隐藏的判据（纯逻辑，由 `PointerAutoHideTest` 锁定）。
  *
@@ -31,9 +31,11 @@ internal data class PointerAutoHideState(val hidden: Boolean, val hideDelayMilli
  *
  * - **隐藏**：鼠标停止被承认的移动满 [POINTER_HIDE_DELAY_MILLIS]，计时从最后一次被承认的移动起算
  *   （[advance] 收敛到当前时刻）。
- * - **移动死区**：指针离上一次被承认位置不足 `deadZonePx` 的移动既不恢复指针、也不重置计时——手搭在鼠标上的
- *   抖动不算移动。判据取直线距离，来回摆动互相抵消、不累加。位移达到死区才算移动：按可见处理、重新计时，
- *   该位置成为新锚点。第一次观测只定锚、不计位移。
+ * - **移动死区**：指针离上一次被承认的位置不足移动死区的位移不算移动——既不恢复指针、也不重置计时，手搭在
+ *   鼠标上的抖动因此不打扰隐藏。判据取直线距离，来回摆动互相抵消、不累加。位移达到死区才算移动：按可见处理、
+ *   重新计时，该位置成为新的「上一次被承认的位置」。
+ * - **起点**：还没观测到指针位置时（进阅读器后指针尚未进入正文就停满 3 秒），第一笔观测只作起点、不算移动，
+ *   既不恢复指针也不重置计时；此后的位移按死区判据算。
  * - **点击唤醒**：隐藏时的左键或右键按下调用 [onWakeClick]——恢复指针、重新开始计时，返回 true 表示这一整段被消费
  *   （界面据此不执行任何页面行为）；可见时返回 false，点击照常。可见时的点击不重置计时。
  * - **立即恢复**：面板出现 [setPanelPresent]、双击放大 [onDoubleTapZoom]。恢复后重新开始计时；面板全部退场后同样重新计时。
@@ -45,8 +47,6 @@ internal data class PointerAutoHideState(val hidden: Boolean, val hideDelayMilli
  * @param nowMillis 时钟（注入以便单测）
  */
 internal class PointerAutoHide(
-    /** 移动死区（px）：位移不足这个距离的指针移动既不恢复指针也不重置计时 */
-    private val deadZonePx: Float,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
     /** 指针当前是否隐藏（两态：可见 = 系统默认指针，隐藏 = 透明指针） */
@@ -56,31 +56,26 @@ internal class PointerAutoHide(
     /** 在场的面板：非空时指针不隐藏（菜单与跨书条同一口径） */
     private val panelsPresent = mutableSetOf<PointerPanel>()
 
-    /** 最近一次被承认的移动的时刻：可见时是隐藏计时的起点 */
+    /** 最近一次被承认的移动的时刻：可见时隐藏计时从这里起算 */
     private var lastMoveMillis = nowMillis()
 
-    /** 上一次被承认的指针位置（px）：判据算的就是离这里的直线距离；还没观测到位置时为空 */
-    private var anchorX = 0f
-    private var anchorY = 0f
-    private var hasAnchor = false
+    /** 上一次被承认的指针位置；还没观测到指针位置时为空（起点口径见类注释） */
+    private var lastAccepted: AcceptedPointerPosition? = null
 
     /**
-     * 喂一次鼠标指针位置（px）：离上一次被承认位置达到死区才算移动——按可见处理、重新计时，并把这个位置
-     * 记成新锚点；不足死区的位移（手搭在鼠标上的抖动）既不恢复指针也不重置计时。按住拖动同样走这里。
-     * 隐藏期间还没观测到位置时，第一笔只定锚、不计位移。
+     * 喂一次鼠标指针位置（px）：按移动死区判这一次算不算移动，够格才恢复可见并重新计时。
+     * @param deadZonePx 移动死区（px）：界面侧把 [POINTER_MOVE_DEAD_ZONE_DP] 按当前密度换算后每次传入
      */
-    fun onMove(x: Float, y: Float) {
-        if (!hasAnchor) {
-            hasAnchor = true
-            anchorX = x
-            anchorY = y
+    fun onMove(x: Float, y: Float, deadZonePx: Float) {
+        val last = lastAccepted
+        if (last == null) {
+            lastAccepted = AcceptedPointerPosition(x, y)
             return
         }
-        val dx = x - anchorX
-        val dy = y - anchorY
+        val dx = x - last.x
+        val dy = y - last.y
         if (dx * dx + dy * dy < deadZonePx * deadZonePx) return
-        anchorX = x
-        anchorY = y
+        lastAccepted = AcceptedPointerPosition(x, y)
         show()
     }
 
