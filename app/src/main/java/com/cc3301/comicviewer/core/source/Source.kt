@@ -78,7 +78,7 @@ interface BookHandle {
      * 只取这一页**开头** [maxBytes] 字节：给读图头用，不解整图、也不等整页字节。
      *
      * 来源读不出（不支持按段读、请求失败）时抛，与 [loadPage] 同一个错误口径——调用方按
-     * 页高的退路顺序摆位（见 pageDisplayHeightDp）。越界抛 IndexOutOfBoundsException。
+     * 页比例的退路顺序摆位（见 pageAspectOf）。越界抛 IndexOutOfBoundsException。
      */
     suspend fun loadPageHead(index: Int, maxBytes: Int): ByteArray
 }

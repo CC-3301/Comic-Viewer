@@ -864,8 +864,8 @@ private fun ReaderSessionBody(
         viewportHeightDp = oneScreenHeightDp,
         toPx = { with(density) { it.dp.roundToPx() } },
     ) { index ->
-        // 组合期还没读页头，也还没有「最近画出的页」：首帧只剩锚点页记住的那一级
-        pageAspectOf(pageHeadAspect = null, rememberedAspect = sessionState.pageAspect(index), recentAspect = null)
+        // 组合期还没读页头，也还没有「最近画出的页」：首帧只有锚点页记住的那一级
+        sessionState.pageAspect(index)
     }
     // 列表首帧落在哪一页：列表初值与首屏取页头的起点共用这一个值
     val restorePage = landing.page
@@ -945,7 +945,7 @@ private fun ReaderSessionBody(
 
     /**
      * 从 [from] 起取够**一屏**的页头：这一屏各页的位置 = [from] 之前那些页的页高之和，
-     * 因此要摆到屏上最后一页之前，页高都得是真实的（页头读不出就按 [pageDisplayHeightDp] 的退路摆）。
+     * 因此要摆到屏上最后一页之前，页高都得是真实的（页头读不出就按 [pageAspectOf] 的顺序退一级）。
      * 开书首屏与跳页落地共用这一处；[from] 是**列表首帧那一页**（恢复时不是入口页）。
      */
     suspend fun ensureScreenHeads(from: Int) {
@@ -953,12 +953,11 @@ private fun ReaderSessionBody(
         var index = from
         // 至少取到起点页：一屏高量成 0（布局首帧）时也不能空手放行
         while (index < handle.pageCount && (index == from || filledDp < oneScreenHeightDp)) {
-            // 页头先取到手：它在取值顺序里排第一，之后各级都从 [pageAspectOf] 一处给
+            // 三级比例的顺序只在 [pageAspectOf] 一处：页头先取到手，它在顺序里排第一
             val headAspect = ensurePageHeadAspect(index)
             filledDp += pageDisplayHeightDp(
                 containerWidthDp = pageWidthDp,
-                pageAspect = pageAspectOf(headAspect, sessionState.pageAspect(index), latestPageAspect.aspect),
-                recentAspect = null,
+                aspect = pageAspectOf(headAspect, sessionState.pageAspect(index), latestPageAspect.aspect),
                 viewportHeightDp = oneScreenHeightDp,
             )
             index++
@@ -1545,17 +1544,15 @@ private fun ReaderSessionBody(
                             // 首批窗口里这一页还在等 = 本页是**入口页**（= `startIndex`）且还没到位：
                             // 只影响这一格，其余页照旧画圈（判据见 [readerPageWaitsForFirstPaint]）
                             waitingFirstPaint = readerPageWaitsForFirstPaint(index, startIndex, handle.pageCount, entryPageSettled),
-                            // 页文件自带的宽高（读图头得到）：取用时**优先于**下面那条最近比例，
-                            // 首屏各页与跳页目标页都靠它按真实页高摆好再显示
-                            headAspect = pageHeadAspects[index],
-                            // 未解码页的占位比例（仅条漫）：取值顺序只有一处（[pageAspectOf]：页头 → 本页记住 → 最近画出），
-                            // 三级都没有 = 一屏高。每页在首次组合时把它锁住（见 ReaderPage）。这里是普通读取，不建立订阅
+                            // 未解码页的占位比例（仅条漫）：三级顺序只在 [pageAspectOf] 一处
+                            //（页头 → 本页记住 → 最近画出），三级都没有 = 一屏高。
+                            // 每页在首次组合时把它锁住（见 ReaderPage）。这里是普通读取，不建立订阅
                             placeholderAspect = pageAspectOf(
                                 pageHeadAspect = pageHeadAspects[index],
                                 rememberedAspect = sessionState.pageAspect(index),
                                 recentAspect = latestPageAspect.aspect,
                             ),
-                            // 页高退路的第三级：一屏高
+                            // 一屏高：页高退路里比例给不出时的那一级
                             screenHeightDp = oneScreenHeightDp,
                         ) { rect -> reportPageRect(index, rect) }
                     }
@@ -1578,8 +1575,7 @@ private fun ReaderSessionBody(
                         firstAppearance = firstAppearance,
                         onSettled = onPageSettled,
                         waitingFirstPaint = readerPageWaitsForFirstPaint(index, startIndex, handle.pageCount, entryPageSettled),
-                        // 单页模式不参与滚动版式：不读页比例与页头，占位高落固定值
-                        headAspect = null,
+                        // 单页模式不参与滚动版式：不读页比例，占位高落固定值
                         placeholderAspect = null,
                         screenHeightDp = null,
                     ) { rect -> reportPageRect(index, rect) }
@@ -1796,18 +1792,12 @@ private fun ReaderPage(
      */
     waitingFirstPaint: Boolean,
     /**
-     * 页文件自带的宽高比（宽 ÷ 高）：读图头得到，页高取用顺序里排第一。
-     * null = 这一页读不出宽高（或没取过页头），退回 [placeholderAspect]。
-     * 同样只在**首次组合**时锁住；单页模式调用点恒传 null。
-     */
-    headAspect: Float?,
-    /**
-     * 未解码页的占位比例（宽 / 高）：取值顺序同 [pageAspectOf]（页头 → 本页记住 → 最近画出），
-     * 三级都没有 = 一屏高（[screenHeightDp] 量不到才落固定占位高）。
+     * 未解码页的占位比例（宽 / 高）：由 [pageAspectOf] 按「页头 → 本页记住 → 最近画出」取好的那一份，
+     * 三级都没有 = null；页高再由 [pageDisplayHeightDp] 从本页容器宽推，推不出用 [screenHeightDp]。
      * 每页只在**首次组合**时取一次并锁住，此后不随别的页变化。单页模式不参与滚动版式，调用点恒传 null。
      */
     placeholderAspect: Float?,
-    /** 一屏高（dp）：页高退路的第三级。null = 不参与（单页模式，占位高落固定值） */
+    /** 一屏高（dp）：页高退路里比例给不出时的那一级。null = 不参与（单页模式，占位高落固定值） */
     screenHeightDp: Float?,
     onBounds: (Rect) -> Unit,
 ) {
@@ -1835,15 +1825,13 @@ private fun ReaderPage(
         //（占位高因此不会反复变高矮）。首次组合时这本书还没有已知比例 = 刚进书的第一屏，锁下 null，
         // 之后别的页解出来也不再补改。
         val lockedAspect = remember(bookId, index) { placeholderAspect }
-        // 页文件自带的宽高同样只锁一次：它排在这份比例之前
-        val lockedHeadAspect = remember(bookId, index) { headAspect }
         // 本次打开里这一页是不是第一次**真的画出图**：在位图到手那一步领取（不在组合期领，
         // 免得被 LazyColumn 预组合、或切模式时组合过却没上屏的页提前记成已出现）。
         // 条目回收后重新组合时保持 false ⇒ 淡入时长 0（直接上屏）。
         var firstShow by remember(bookId, index, targetWidthPx) { mutableStateOf(false) }
-        // 占位高：条漫按锁下的比例从页容器宽度推（纯函数一处给，来源顺序见 [pageDisplayHeightDp]）。
-        // 单页模式两处比例与一屏高都传 null，因此落固定占位高。
-        val placeholderHeight = pageDisplayHeightDp(maxWidth.value, lockedHeadAspect, lockedAspect, screenHeightDp).dp
+        // 占位高：条漫按锁下的比例从页容器宽度推（[pageDisplayHeightDp] 一处给）。
+        // 单页模式比例与一屏高都传 null，因此落固定占位高。
+        val placeholderHeight = pageDisplayHeightDp(maxWidth.value, lockedAspect, screenHeightDp).dp
         // 首帧初值同步查解码缓存：书柜页预解码过的那张就在里面，因此本页**首帧**就是图片，
         // 不是「先黑一帧再出图」（查不到时照旧为 null，仍走下面的异步取解）
         var bitmap by remember(bookId, index, targetWidthPx) {

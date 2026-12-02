@@ -22,6 +22,8 @@ class ReaderLandingTest {
         assertEquals("页头读不出才用本页记住的", 0.6f, pageAspectOf(null, 0.6f, 0.7f))
         assertEquals("前两级都没有才用最近画出的", 0.7f, pageAspectOf(null, null, 0.7f))
         assertNull("三级都给不出 = 交给一屏高那一档", pageAspectOf(null, null, null))
+        assertEquals("算不出比例的那一级按没有处理", 0.6f, pageAspectOf(0f, 0.6f, 0.7f))
+        assertEquals("算不出比例的那一级按没有处理", 0.7f, pageAspectOf(Float.NaN, -1f, 0.7f))
     }
 
     @Test
