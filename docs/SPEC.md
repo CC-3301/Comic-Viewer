@@ -72,7 +72,7 @@ Kotlin + Jetpack Compose，minSdk 26（Android 8.0），
 
 **空书怎么算（四个来源一致）**：
 
-- `openBook` 返回三种结果：`Opened`（这本书，页数以句柄为准，可能 0 页）、
+- `openBook` 返回三种结果：`Opened`（这本书，`pageCount >= 1`）、
   `EmptyBook`（书存在、一页都没有）、`NotABook`（不是一本书）
 - 书存在但一页都没有（压缩包内没有图片、Komga 返回空页列表）→ `EmptyBook`，界面给中文空态
 - 不是一本书的输入（id 形状/前缀不对、越界引用、目录本层没有图片）→ `NotABook`；
