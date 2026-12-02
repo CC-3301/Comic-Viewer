@@ -52,6 +52,7 @@ import com.cc3301.comicviewer.R
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
 import com.cc3301.comicviewer.core.data.ConnectionEntity
 import com.cc3301.comicviewer.core.nav.BrowseHistory
+import com.cc3301.comicviewer.core.nav.BrowseLocation
 import com.cc3301.comicviewer.core.nav.LastBrowsing
 import com.cc3301.comicviewer.core.nav.LastRead
 import com.cc3301.comicviewer.core.nav.LastTopLevel
@@ -71,6 +72,7 @@ import com.cc3301.comicviewer.ui.nav.readingFlagToRecord
 import com.cc3301.comicviewer.ui.nav.resolveStartupRead
 import com.cc3301.comicviewer.ui.nav.resolveTopLevelBrowseChain
 import com.cc3301.comicviewer.ui.nav.topLevelRouteOf
+import com.cc3301.comicviewer.ui.nav.withRestoredStartLayer
 import com.cc3301.comicviewer.ui.nav.NavSlideDirection
 import com.cc3301.comicviewer.ui.nav.NavTransitionFrameMetrics
 import com.cc3301.comicviewer.ui.nav.NavTransitionProbe
@@ -164,6 +166,15 @@ internal fun newReaderNavOptions(): NavOptions = navOptions { popUpTo(Routes.REA
 private fun rememberBackStack(nav: NavHostController): List<NavBackStackEntry> =
     nav.currentBackStack.collectAsState().value
 
+/**
+ * 旧落盘记录恢复时要换上的起点层（ADR 0002 决策 7）：连接的起点层那一屏——容器 id 取自 `Source.startLayer()`，
+ * 标题沿用连接显示名（与进连接时的落位同一处判据，见 [startBrowseLocation]）。
+ *
+ * `null` = 不改写：来源还没就绪（浏览页会按路由自行解析并显示重试），或起点层就是根层（非 Komga 来源恒如此）。
+ */
+private fun startLayerOf(source: Source?, connection: ConnectionEntity): BrowseLocation? =
+    source?.startLayer()?.let { startBrowseLocation(connection.id, connection.displayName, it) }
+
 /** 导航壳：首页 → 本地根列表 → 浏览 → 条漫阅读器 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -238,8 +249,9 @@ fun AppNav() {
                 StartupReadOutcome(fallbackWhenConnectionMissing(target))
             } else {
                 // 会话建不起来不阻断——浏览页会按路由 connId 自行解析并显示重试（同一对调用也用于顶层落点重建的链）
-                adoptSessionSourceForBrowseChain(session, conn, target.browsing.connId)
-                StartupReadOutcome(target)
+                val browseSource = adoptSessionSourceForBrowseChain(session, conn, target.browsing.connId)
+                // 旧落盘记录的首层要换成的起点层（ADR 0002 决策 7）：来源没就绪时为 null ⇒ 不改写
+                StartupReadOutcome(target, startLayer = startLayerOf(browseSource, conn))
             }
         }
         is StartupTarget.OpenReader -> {
@@ -264,7 +276,9 @@ fun AppNav() {
                 ServiceLocator.lastRead = last
                 // 升级路径：上一版落盘的 bookId 可能已被改判成容器（或被删）——先判定再落地，
                 // 不是书就回落到浏览层，绝不把用户丢进一个只报错、还带绝对路径的阅读器（见 [com.cc3301.comicviewer.ui.nav.resolveStartupRead]）
+                // 同一个起点层也交给回落支：那条支落到浏览层时，旧记录的首层按它重写
                 resolveStartupRead(source, last, StartupStore.lastBrowsing())
+                    .copy(startLayer = conn?.let { startLayerOf(source, it) })
             }
         }
         StartupTarget.OpenBookshelf, StartupTarget.OpenHome, StartupTarget.OpenSettings -> {
@@ -371,7 +385,10 @@ fun AppNav() {
                     //（只恢复一层的话，重启后返回只剩「回首页」一条路——追加口径的现象 A）。
                     // 只恢复目录层级；排序是全局设置本就保持。滚动位置由 `ui/BrowseScrollPosition` 单独落盘一份，
                     // 重启落回**同一层**时恢复（`BrowseLocation` 仍不含位置——它只记目录层级）。
-                    val browsing = target.browsing
+                    // 旧记录的首层 null 表示「连接起点层那一屏」（ADR 0002 决策 7）：先换成起点层再落，
+                    // 落点与升级前一致；起点层就是根层时不变
+                    val browsing = BrowseLocation(target.browsing.connId, target.browsing.containerId)
+                        .withRestoredStartLayer(resolved.startLayer)
                     // **压首页与压浏览链在同一帧里同步压完**（[BrowseNavigation.landStartupBrowser]）：两跳之间不再挂起，
                     // 首页不会被组合出一帧。
                     // **落地层交回 store**。落到浏览层的入口有**两个**——本支，以及同一 effect 上面那条
@@ -381,7 +398,7 @@ fun AppNav() {
                     // （那条推导会把退化支的落地层误判为「非落地层」而销毁记录）。本句覆盖块首那句默认的
                     // `startupLanding(null)`——落地层默认按非浏览层交回，全块只此一处覆盖。
                     position.startupLanding(BrowseScrollLayer(browsing.connId, browsing.containerId))
-                    browserNav.landStartupBrowser(browsing)
+                    browserNav.landStartupBrowser(browsing, resolved.startLayer)
                 }
                 is StartupTarget.OpenReader -> {
                     // 本次落地层是**阅读器**（非浏览层）：块首那句默认 `startupLanding(null)` 已按此交回
@@ -389,7 +406,7 @@ fun AppNav() {
                     // 先把「首页」作为根（按支调用；这一支与顶层落点支都是同步连压，不闪）
                     browserNav.pushStartupRootHome()
                     // 返回手势落到浏览列表（与抽屉「阅读器」入口一致）：把上次停留位置及其上级压到阅读器之下
-                    browserNav.landStartupReaderPath(target.lastRead.connId)
+                    browserNav.landStartupReaderPath(target.lastRead.connId, resolved.startLayer)
                     // 冷启动直进阅读器也走同一条前置路——**导航立刻发生**（这一屏切进阅读器），
                     // 「打开书 + 首批解好」由 [OpenBookEntry] 在会话级作用域里继续跑，阅读页侧有界等它
                     // （≤1.5s，到点自己开书）。不再有「先把书打开、首批解好再切页」的等待。
