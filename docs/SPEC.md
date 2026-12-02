@@ -58,10 +58,11 @@ Kotlin + Jetpack Compose，minSdk 26（Android 8.0），
 
 - 四种来源各写一个实现
 - 接口能力 = 列出条目（含排序参数）、打开书（取得页清单）、按页取图、进度读写、
-  **根层条目**（`rootListing` / `cachedRootListing`：路径菜单要列的一级目录）
+  **根层条目**（`rootListing(sort)` / `cachedRootListing()`：路径菜单要列的一级目录，返回 `List<BrowseEntry>`）
   - 根层四个来源一致 = 根容器（`containerId = null`）那一层；**Komga 的根层是固定的四入口**
     （收藏 / 系列 / 书籍 / 阅读过），与连接的起始路径无关
-  - 连接的起始路径落在某一类本身时，起点层由 `startLayer(sort)` 单独给出（`null` = 起点层就是根层）；
+  - 连接的起始路径落在某一类本身时，起点层由 `startLayer(): String?` 单独给出，值是起点层那一屏的容器 id
+    （`null` = 起点层就是根层）；给身份不给条目，打开连接不因此多发一次取数。
     路径菜单据此把那一项指回起点层，根层条目上不再带起点标记
 - 来源之间的差异全压在各自的实现里
 - 按页取一组的**上限**（`maxPageSize`）：调用方按「还差多少条」给 `size`、再夹到这个上限；
