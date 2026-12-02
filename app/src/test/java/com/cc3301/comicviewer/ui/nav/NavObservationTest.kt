@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 /**
  * 导航观测点的契约：事件名与输出字段是设备验收「返回被扔回首页/直接退出」的**唯一证据通道**
  * （`PerfTiming` 的 KDoc 只登记它、无法自证）。这里把两者锁住——事件名收成共享常量 [NavEvent]（各处打点引用它，
- * 不再各写一遍字面量）、输出由 [navObservationLine] 统一拼，改名/改字段时本用例先红，避免与文档清单漂移。
+ * 不再各写一遍字面量）、输出由 [BrowseNavigation.observationLine] 统一拼，改名/改字段时本用例先红，避免与文档清单漂移。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -49,7 +49,7 @@ class NavObservationTest {
         history.record(BrowseLocation(connId = 7, containerId = "dir-sub"))
         nav.navigate(Routes.browser(7, "dir-sub"))
 
-        val line = navObservationLine(NavEvent.BROWSE_BACK, nav, history)
+        val line = BrowseNavigation(nav, history).observationLine(NavEvent.BROWSE_BACK)
 
         assertTrue("事件名前缀：$line", line.startsWith("nav browseBack "))
         assertTrue("栈顶路由：$line", line.contains("route=${Routes.BROWSER}"))

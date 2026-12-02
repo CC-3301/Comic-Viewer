@@ -102,7 +102,7 @@ object StartupStore {
     /**
      * 记录顶层落点之下的那段浏览链；空链即清除记录（这条顶层路由下面本来就没有浏览层）。
      * 写点唯一：`AppNav` 的 `LaunchedEffect(currentRoute)`（与 [recordTopLevel] **同帧、同一判据**写，见
-     * `recordTopLevelForRoute`）——其余路由一律不写它。
+     * `BrowseNavigation.recordTopLevel`）——其余路由一律不写它。
      *
      * **与顶层落点记录同帧写，但不同寿命**：
      * [clearTopLevel] 与 [clearBrowsing] 都**不**动本键，只有下一次停在顶层入口那一帧才重写它——

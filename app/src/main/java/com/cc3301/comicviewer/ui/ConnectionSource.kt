@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.navigation.NavHostController
 import com.cc3301.comicviewer.core.data.ConnectionEntity
 import com.cc3301.comicviewer.core.nav.BrowseLocation
-import com.cc3301.comicviewer.ui.nav.navigateToBrowseLocation
+import com.cc3301.comicviewer.ui.nav.BrowseNavigation
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.SourceAssemblyFailure
 import com.cc3301.comicviewer.ui.session.LocalSessionState
@@ -73,10 +73,10 @@ internal fun rememberConnectionSource(nav: NavHostController, connId: Long, relo
 /**
  * 进入某连接的**浏览根层**：本地根列表 / 网络连接列表 / 书柜柜列表三个入口共用这一段。
  *
- * 依次是：建/取会话级来源 → 切会话来源 → 导航到根层（[navigateToBrowseLocation]）
+ * 依次是：建/取会话级来源 → 切会话来源 → 导航到根层（[BrowseNavigation.enter]）
  * → 浏览历史与「停留位置 + 路径」落盘对齐。
  *
- * 为什么要走 [navigateToBrowseLocation] 而不是「清历史 + 记一笔 + 压栈」：多级子文件夹里从侧滑菜单
+ * 为什么要走 [BrowseNavigation.enter] 而不是「清历史 + 记一笔 + 压栈」：多级子文件夹里从侧滑菜单
  * 去书柜/首页再回到来源时，把新的根层**追加**到已离开的那一段路径之上会每绕一圈多一段、返回无限嵌套；
  * 现在同一层重复进入是回到栈里已有的那一层（**替换**），栈顶不是同一连接的浏览层时先收掉已离开的那一段。
  * 「换了连接要清历史」也被它覆盖：不同连接的根层不可能在栈里，旧的那一段会被一并收掉，镜像随后按栈重建。
@@ -90,12 +90,10 @@ internal suspend fun openConnectionRoot(nav: NavHostController, conn: Connection
     val source = withContext(Dispatchers.IO) { session.browsingSourceFor(conn) }
     session.adopt(source, conn.id)
     // 进连接根层：与其它浏览层导航同一入口（不预置任何缓存，新屏自己真列一次目录）
-    navigateToBrowseLocation(
-        nav = nav,
-        history = session.browseHistory,
+    BrowseNavigation(nav, session.browseHistory).enter(
         location = BrowseLocation(conn.id, containerId = null),
         forwardEntryResets = session.forwardEntryScrollResets,
-        // 从链外点进来：目标层还在返回栈上也算向前进入（见 navigateToBrowseLocation 的该参数）
+        // 从链外点进来：目标层还在返回栈上也算向前进入（见 [BrowseNavigation.enter] 的该参数）
         entersFromOutside = true,
     )
 }

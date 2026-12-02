@@ -57,7 +57,7 @@ internal class RootBackExitState {
  * （由 [RootBackExitStateTest] 用真实 `NavController` 锁定）。
  *
  * 为什么要「下面没有别的层」这一条：抽屉的「首页」入口会把首页**压在浏览层之上**，
- * 那时的返回语义是「回到进入前的界面」（`navigateTopLevel` 的口径），不是退出 APP——
+ * 那时的返回语义是「回到进入前的界面」（`BrowseNavigation.openTopLevel` 的口径），不是退出 APP——
  * 只看 `currentDestination?.route == HOME` 会把这条路吞掉。
  *
  * 判据是 `previousBackStackEntry == null`：它只在当前 destination 之下没有别的 destination 时为 null

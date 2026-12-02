@@ -8,6 +8,7 @@ import com.cc3301.comicviewer.ui.StartupStore
 import com.cc3301.comicviewer.ui.navHostWith
 import com.cc3301.comicviewer.ui.testSessionState
 
+import androidx.navigation.NavHostController
 import androidx.test.core.app.ApplicationProvider
 import com.cc3301.comicviewer.core.nav.BrowseLocation
 import org.junit.After
@@ -21,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 浏览层导航的入口 [navigateToBrowseLocation]：**导航目标**与**落地顺序**。
+ * 浏览层导航的入口 [BrowseNavigation.enter]：**导航目标**与**落地顺序**。
  *
  * 导航本身是同步的（不预置任何缓存、不挂起），因此两次快速点击的落地顺序 = 发起顺序——
  * 这也是它取代旧「预置 → 导航」临界区的原因（那个临界区存在只为串行化预置的挂起读）。
@@ -34,6 +35,9 @@ class BrowseLayerNavigationOrderTest {
 
     /** 本类自己那份会话状态（生产那份由组合根持有）：浏览历史因此不再跨用例共享 */
     private val session = testSessionState()
+
+    /** 生产里由组合根建的浏览导航模块：本类每个用例各自建一张图 */
+    private fun browseNav(nav: NavHostController) = BrowseNavigation(nav, session.browseHistory)
 
     @Before
     fun setUp() {
@@ -58,13 +62,13 @@ class BrowseLayerNavigationOrderTest {
     fun `并发发起的两次导航按发起顺序落地`() {
         val nav = navHostWith(listOf(Routes.HOME, Routes.BROWSER))
 
-        navigateToBrowseLocation(nav, session.browseHistory, BrowseLocation(7, "layer-A", "A"))
-        navigateToBrowseLocation(nav, session.browseHistory, BrowseLocation(7, "layer-B", "B"))
+        browseNav(nav).enter(BrowseLocation(7, "layer-A", "A"))
+        browseNav(nav).enter(BrowseLocation(7, "layer-B", "B"))
 
         assertEquals(
             "先发起的那一层在下、后发起的在上（连续快速操作不叠加两层）",
             listOf("layer-A", "layer-B"),
-            browseLayersOnStack(nav).map { it.containerId },
+            browseNav(nav).path().map { it.containerId },
         )
     }
 
@@ -77,9 +81,7 @@ class BrowseLayerNavigationOrderTest {
         val nav = navHostWith(listOf(Routes.HOME, Routes.BROWSER))
         nav.navigate(Routes.browser(connId = 7, containerId = "current", containerName = "当前层"))
 
-        navigateToBrowseLocation(
-            nav = nav,
-            history = session.browseHistory,
+        browseNav(nav).enter(
             location = BrowseLocation(connId = 7, containerId = "target", containerName = "目标层"),
         )
 
@@ -103,18 +105,14 @@ class BrowseLayerNavigationOrderTest {
         val subLayer = BrowseScrollLayer(connId = 7, containerId = "dir")
 
         // 从首页点连接：栈里没有浏览层 ⇒ 向前进入
-        navigateToBrowseLocation(
-            nav = nav,
-            history = session.browseHistory,
+        browseNav(nav).enter(
             location = BrowseLocation(connId = 7, containerId = null),
             forwardEntryResets = resets,
         )
         assertTrue("从首页点连接进入根层：登记跳顶", resets.consume(rootLayer))
 
         // 当前页点文件夹下钻：目标不在当前浏览链上 ⇒ 向前进入
-        navigateToBrowseLocation(
-            nav = nav,
-            history = session.browseHistory,
+        browseNav(nav).enter(
             location = BrowseLocation(connId = 7, containerId = "dir"),
             forwardEntryResets = resets,
         )
@@ -127,9 +125,7 @@ class BrowseLayerNavigationOrderTest {
         AppSettings.scrollToTopOnEnterSubdirectory = false
         val nav = navHostWith(listOf(Routes.HOME, Routes.BROWSER))
 
-        navigateToBrowseLocation(
-            nav = nav,
-            history = session.browseHistory,
+        browseNav(nav).enter(
             location = BrowseLocation(connId = 7, containerId = null),
             forwardEntryResets = session.forwardEntryScrollResets,
         )
@@ -153,20 +149,20 @@ class BrowseLayerNavigationOrderTest {
         val sub = BrowseLocation(connId = 7, containerId = "dir")
         val sibling = BrowseLocation(connId = 7, containerId = "other")
 
-        navigateToBrowseLocation(nav, session.browseHistory, root, forwardEntryResets = resets)
+        browseNav(nav).enter(root, forwardEntryResets = resets)
         resets.consume(BrowseScrollLayer(connId = 7, containerId = null))
-        navigateToBrowseLocation(nav, session.browseHistory, sub, forwardEntryResets = resets)
+        browseNav(nav).enter(sub, forwardEntryResets = resets)
         resets.consume(BrowseScrollLayer(connId = 7, containerId = "dir"))
 
         // 路径菜单跳兄弟目录：anchor = 链底，不是向前进入
-        navigateToBrowseLocation(nav, session.browseHistory, sibling, anchor = root, forwardEntryResets = resets)
+        browseNav(nav).enter(sibling, anchor = root, forwardEntryResets = resets)
         assertFalse(
             "钉了链底的菜单跳层不登记跳顶",
             resets.consume(BrowseScrollLayer(connId = 7, containerId = "other")),
         )
 
         // 路径菜单跳「/」：目标根层已在链上，不是向前进入
-        navigateToBrowseLocation(nav, session.browseHistory, root, anchor = null, forwardEntryResets = resets)
+        browseNav(nav).enter(root, anchor = null, forwardEntryResets = resets)
         assertFalse(
             "目标已在链上的菜单跳层不登记跳顶",
             resets.consume(BrowseScrollLayer(connId = 7, containerId = null)),
@@ -186,13 +182,11 @@ class BrowseLayerNavigationOrderTest {
         val root = BrowseLocation(connId = 7, containerId = null)
 
         // 先浏览过该连接根层：它留在返回栈上
-        navigateToBrowseLocation(nav, session.browseHistory, root, forwardEntryResets = resets)
+        browseNav(nav).enter(root, forwardEntryResets = resets)
         resets.consume(rootLayer)
 
         // 回首页后再点同一连接
-        navigateToBrowseLocation(
-            nav = nav,
-            history = session.browseHistory,
+        browseNav(nav).enter(
             location = root,
             forwardEntryResets = resets,
             entersFromOutside = true,
@@ -213,17 +207,13 @@ class BrowseLayerNavigationOrderTest {
         val subLayer = BrowseScrollLayer(connId = 7, containerId = "dir")
 
         // 向前进入：登记「下一次进 dir 从顶部开始」
-        navigateToBrowseLocation(
-            nav = nav,
-            history = session.browseHistory,
+        browseNav(nav).enter(
             location = BrowseLocation(connId = 7, containerId = "dir"),
             forwardEntryResets = resets,
         )
 
         // 目标屏还没进过，用户改用路径菜单跳兄弟目录（钉了链底，不是向前进入）
-        navigateToBrowseLocation(
-            nav = nav,
-            history = session.browseHistory,
+        browseNav(nav).enter(
             location = BrowseLocation(connId = 7, containerId = "other"),
             anchor = BrowseLocation(connId = 7, containerId = null),
             forwardEntryResets = resets,
