@@ -83,25 +83,32 @@ internal class BrowseNavigation(
     /** 顶层：抽屉「阅读器」入口 */
     fun openReaderFromDrawer(last: LastRead) = openReaderFromDrawer(nav, history, last)
 
-    /** 启动重建：落浏览层（压首页与压整条链在同一帧里完成） */
-    fun landStartupBrowser(browsing: LastBrowsing) = landStartupBrowserLayer(
+    /**
+     * 启动重建：落浏览层（压首页与压整条链在同一帧里完成）。
+     *
+     * [browsing] = 本次落点（旧记录已按 [startLayer] 重写过，见 [withRestoredStartLayer]）；
+     * 落盘**路径的首层**在这里按同一处判据跟着重写，两者因此仍满足 [startupBrowsePath] 的「最后一层 = 落点」。
+     */
+    fun landStartupBrowser(browsing: BrowseLocation, startLayer: BrowseLocation? = null) = landStartupBrowserLayer(
         nav = nav,
         history = history,
-        path = startupBrowsePath(
-            StartupStore.browsingPath(),
-            BrowseLocation(browsing.connId, browsing.containerId),
-        ),
+        path = startupBrowsePath(StartupStore.browsingPath().withRestoredStartLayer(startLayer), browsing),
     )
 
     /** 启动重建：落顶层入口（先把上次停在它之下的那段链压在首页之上） */
     fun landStartupTopLevel(route: String, chain: List<BrowseLocation>) =
         landStartupTopLevel(nav, history, route, chain)
 
-    /** 启动重建：阅读器落点之下那段浏览链（只读目录层级，顶层落点不参与） */
-    fun landStartupReaderPath(connId: Long) {
+    /** 启动重建：阅读器落点之下那段浏览链（只读目录层级，顶层落点不参与；旧记录的首层按 [startLayer] 重写） */
+    fun landStartupReaderPath(connId: Long, startLayer: BrowseLocation? = null) {
         val path = StartupStore.lastBrowsing()
             ?.takeIf { it.connId == connId }
-            ?.let { startupBrowsePath(StartupStore.browsingPath(), BrowseLocation(it.connId, it.containerId)) }
+            ?.let {
+                startupBrowsePath(
+                    StartupStore.browsingPath().withRestoredStartLayer(startLayer),
+                    BrowseLocation(it.connId, it.containerId).withRestoredStartLayer(startLayer),
+                )
+            }
             .orEmpty()
         resetHistory(path)
         pushPath(path)
@@ -125,6 +132,23 @@ internal class BrowseNavigation(
     /** 观测：一行导航观测日志（事件名 + 回退栈深度 / 栈顶路由 / 历史游标） */
     fun observationLine(event: String): String = navObservationLine(event, nav, history)
 }
+
+/**
+ * 旧落盘记录的首层重写（ADR 0002 决策 7）：升级前的 `containerId = null` 表示「连接起点层那一屏」，
+ * 现在 null 恒指根层——不重写的话，升级后的第一次启动会落到根层（比升级前多一次点击）。
+ *
+ * [startLayer] = 连接的起点层落位（容器 id 与标题，见 `startBrowseLocation`）：来源的 `startLayer()` 非 null 时
+ * 把首层的 null 换成它，落点与升级前一致、标题仍是连接名。为 null（起点层就是根层；非 Komga 来源恒如此）时原样返回。
+ *
+ * 判据只看落盘值，不记版本号：重写后的首层容器非 null，因此转换幂等。
+ */
+internal fun BrowseLocation.withRestoredStartLayer(startLayer: BrowseLocation?): BrowseLocation =
+    if (containerId == null && startLayer != null) startLayer else this
+
+/** 整条落盘路径的同一处重写：只有**首层**参与（后续层在旧口径里也不是 null，见 [withRestoredStartLayer]） */
+internal fun List<BrowseLocation>.withRestoredStartLayer(startLayer: BrowseLocation?): List<BrowseLocation> =
+    if (isEmpty() || startLayer == null) this
+    else listOf(first().withRestoredStartLayer(startLayer)) + drop(1)
 
 /**
  * 启动落地要恢复的浏览路径（纯函数）：落盘路径与本次恢复到的位置**一致**时整条用，
@@ -671,11 +695,16 @@ internal fun topLevelRouteOf(target: StartupTarget): String? = when (target) {
  * 链重建出来的就是浏览页，不备来源的话随后点抽屉「阅读器」会命中 `currentSource == null` 守卫、弹
  * 「请先选择一个来源」。来源与连接 id 必须**一起**落槽（见 [SessionState.adopt] 的 KDoc）。
  * 建不起来源不阻断（浏览页会按路由 connId 自行解析并显示重试）；会话级实例因此跨页面存活。
+ * 返回值 = 备好的来源（起点层要从它取），建不起来源时为 `null`。
  */
-internal suspend fun adoptSessionSourceForBrowseChain(session: SessionState, conn: ConnectionEntity, connId: Long) {
+internal suspend fun adoptSessionSourceForBrowseChain(
+    session: SessionState,
+    conn: ConnectionEntity,
+    connId: Long,
+): Source? =
     catchingNonCancellation { withContext(Dispatchers.IO) { session.browsingSourceFor(conn) } }
         .onSuccess { session.adopt(it, connId) }
-}
+        .getOrNull()
 
 /**
  * 顶层落点之下那段链能不能用（纯函数）：链为空时原样返回（本次落点下面本来就没有浏览层）。
@@ -816,6 +845,11 @@ internal data class StartupReadOutcome(
      * （首页本就是栈底 / 旧数据没有这份记录 / 本次落点不是上次停的那条顶层路由）。
      */
     val chain: List<BrowseLocation> = emptyList(),
+    /**
+     * 旧落盘记录恢复时首层要换成的那一层（连接的起点层：容器 id + 标题）；`null` = 不改写
+     * （起点层就是根层 / 来源还没就绪 / 非 Komga 来源，见 [withRestoredStartLayer]）。
+     */
+    val startLayer: BrowseLocation? = null,
 )
 
 /** 回落提示（AC「给中文提示」）：只说发生了什么、现在在哪；不出现异常原文、路径或 id */

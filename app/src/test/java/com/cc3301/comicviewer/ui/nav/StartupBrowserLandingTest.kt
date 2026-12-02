@@ -9,7 +9,6 @@ import com.cc3301.comicviewer.ui.testSessionState
 import androidx.navigation.NavHostController
 import androidx.test.core.app.ApplicationProvider
 import com.cc3301.comicviewer.core.nav.BrowseLocation
-import com.cc3301.comicviewer.core.nav.LastBrowsing
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -71,7 +70,7 @@ class StartupBrowserLandingTest {
      */
     @Test
     fun `落地后 首页在最底 浏览链逐层压在其上`() {
-        BrowseNavigation(nav, history).landStartupBrowser(LastBrowsing(connId = 7, containerId = "dir-sub"))
+        BrowseNavigation(nav, history).landStartupBrowser(BrowseLocation(connId = 7, containerId = "dir-sub"))
 
         assertEquals(listOf(Routes.HOME, Routes.BROWSER, Routes.BROWSER), stackRoutes())
         assertEquals("返回时栈顶已是浏览链最深层（没有中间帧）", Routes.BROWSER, nav.currentDestination?.route)
