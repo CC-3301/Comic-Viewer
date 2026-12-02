@@ -72,7 +72,6 @@ import com.cc3301.comicviewer.ui.nav.readingFlagToRecord
 import com.cc3301.comicviewer.ui.nav.resolveStartupRead
 import com.cc3301.comicviewer.ui.nav.resolveTopLevelBrowseChain
 import com.cc3301.comicviewer.ui.nav.topLevelRouteOf
-import com.cc3301.comicviewer.ui.nav.withRestoredStartLayer
 import com.cc3301.comicviewer.ui.nav.NavSlideDirection
 import com.cc3301.comicviewer.ui.nav.NavTransitionFrameMetrics
 import com.cc3301.comicviewer.ui.nav.NavTransitionProbe
@@ -263,7 +262,8 @@ fun AppNav() {
                 catchingNonCancellation { withContext(Dispatchers.IO) { session.browsingSourceFor(it) } }
                     .getOrNull()
             }
-            if (source == null) {
+            // 来源是从连接实体建的：两者要一起非空才有来源可用，因此放进同一个分支（落点重写要连接实体）
+            if (conn == null || source == null) {
                 val browsing = StartupStore.lastBrowsing()
                 if (browsing != null) {
                     prepareStartup(StartupTarget.OpenBrowser(browsing))
@@ -278,7 +278,7 @@ fun AppNav() {
                 // 不是书就回落到浏览层，绝不把用户丢进一个只报错、还带绝对路径的阅读器（见 [com.cc3301.comicviewer.ui.nav.resolveStartupRead]）
                 // 同一个起点层也交给回落支：那条支落到浏览层时，旧记录的首层按它重写
                 resolveStartupRead(source, last, StartupStore.lastBrowsing())
-                    .copy(startLayer = conn?.let { startLayerOf(source, it) })
+                    .copy(startLayer = startLayerOf(source, conn))
             }
         }
         StartupTarget.OpenBookshelf, StartupTarget.OpenHome, StartupTarget.OpenSettings -> {
@@ -306,7 +306,7 @@ fun AppNav() {
                 // 自行解析并显示重试，用户至多多看到一次「请先选择一个来源」。
                 val chainSource = lookup.connection?.let { adoptSessionSourceForBrowseChain(session, it, connId) }
                 // 链下面同样是浏览层：旧落盘记录的首层按起点层重写（与落到浏览层同一处判据，见
-                // [withRestoredStartLayer]）。来源没就绪 ⇒ null ⇒ 不改写。
+                // `BrowseLocation.withRestoredStartLayer`）。来源没就绪 ⇒ null ⇒ 不改写。
                 StartupReadOutcome(
                     target,
                     chain = lookup.chain,
@@ -361,10 +361,10 @@ fun AppNav() {
             // 本次「已定的落地层」**先按非浏览层**交回一句默认值。落到浏览层的那个支随后用
             // `startupLanding` 覆盖它（`startupLanding` 同时置 `landingDecided = true`）。这样「必须交回」的义务只剩
             // 块首这一处：新增非浏览落点支不必记得补一句，漏调即停在「还没交回」、静默失效的那种缺陷消失。
-            // 边界：交回默认值之后、浏览支的 `startupLanding` 之前抛异常时，store 仍按非浏览层收口（正确）；
-            // 而**浏览支交回浏览层之后**再抛异常（如 [BrowseNavigation.landStartupBrowser] 失败）时，下面 `onFailure` 会**回改**
-            // 为非浏览层 ⇒ 那条记录照样按 B 案丢弃。代价是「该层已上屏之后才失败」时，它随后的
-            // 查询按「非落地层」收口（位置丢掉）——取舍见 `onFailure` 处注释。
+            // 边界：交回默认值之后、浏览支的 `startupLanding` 之前抛异常时（含 [BrowseNavigation.landStartupBrowser]
+            // 失败），store 仍按非浏览层收口（正确）；而**浏览支交回浏览层之后**块末再有步骤抛异常（`syncHistory`）时，
+            // 下面 `onFailure` 会**回改**为非浏览层 ⇒ 那条记录照样按 B 案丢弃。代价是「该层已上屏之后才失败」时，
+            // 它随后的查询按「非落地层」收口（位置丢掉）——取舍见 `onFailure` 处注释。
             position.startupLanding(null)
             val resolved = prepareStartup(startTarget)
             // 启动还原回落到浏览层/首页时告知用户为何没回到上次那本书（非阻塞，不改目的地）
@@ -395,20 +395,21 @@ fun AppNav() {
                     //（只恢复一层的话，重启后返回只剩「回首页」一条路——追加口径的现象 A）。
                     // 只恢复目录层级；排序是全局设置本就保持。滚动位置由 `ui/BrowseScrollPosition` 单独落盘一份，
                     // 重启落回**同一层**时恢复（`BrowseLocation` 仍不含位置——它只记目录层级）。
-                    // 旧记录的首层 null 表示「连接起点层那一屏」（ADR 0002 决策 7）：先换成起点层再落，
-                    // 落点与升级前一致；起点层就是根层时不变
-                    val browsing = BrowseLocation(target.browsing.connId, target.browsing.containerId)
-                        .withRestoredStartLayer(resolved.startLayer)
+                    // 旧记录的首层 null 表示「连接起点层那一屏」（ADR 0002 决策 7）：落点与落盘路径首层
+                    // 都在 [BrowseNavigation.landStartupBrowser] 一处重写，这里交**原始落点**，不预先重写。
                     // **压首页与压浏览链在同一帧里同步压完**（[BrowseNavigation.landStartupBrowser]）：两跳之间不再挂起，
                     // 首页不会被组合出一帧。
-                    // **落地层交回 store**。落到浏览层的入口有**两个**——本支，以及同一 effect 上面那条
-                    // 「进程被杀后重建」早退支（回退栈由系统还原、还原出的那层当帧就是栈顶；它也在交回）。
-                    // 本支吃掉正常「上次停留的位置」与启动链的两条退化支（「不是书」回落、连接来源拿不到回落）；
-                    // 交接后 `position` 不再自己按 `startupTarget()` 二次推导落地层
-                    // （那条推导会把退化支的落地层误判为「非落地层」而销毁记录）。本句覆盖块首那句默认的
-                    // `startupLanding(null)`——落地层默认按非浏览层交回，全块只此一处覆盖。
-                    position.startupLanding(BrowseScrollLayer(browsing.connId, browsing.containerId))
-                    browserNav.landStartupBrowser(browsing, resolved.startLayer)
+                    // **落地层交回 store**，交回的是模块返回的**真正落下的那一层**（重写后的落点）。落到浏览层的
+                    // 入口有**两个**——本支，以及同一 effect 上面那条「进程被杀后重建」早退支（回退栈由系统还原、
+                    // 还原出的那层当帧就是栈顶；它也在交回）。本支吃掉正常「上次停留的位置」与启动链的两条退化支
+                    // （「不是书」回落、连接来源拿不到回落）；交接后 `position` 不再自己按 `startupTarget()`
+                    // 二次推导落地层（那条推导会把退化支的落地层误判为「非落地层」而销毁记录）。本句覆盖块首那句
+                    // 默认的 `startupLanding(null)`——落地层默认按非浏览层交回，全块只此一处覆盖。
+                    val landed = browserNav.landStartupBrowser(
+                        BrowseLocation(target.browsing.connId, target.browsing.containerId),
+                        resolved.startLayer,
+                    )
+                    position.startupLanding(BrowseScrollLayer(landed.connId, landed.containerId))
                 }
                 is StartupTarget.OpenReader -> {
                     // 本次落地层是**阅读器**（非浏览层）：块首那句默认 `startupLanding(null)` 已按此交回
@@ -444,7 +445,7 @@ fun AppNav() {
         }.onFailure {
             // 降级落点只有首页（没有更好的地方可去）；兜底本身再失败也没有别的办法，不能让它把协程带崩。
             // 落地层在这里**再交回一次**（回到原先的行为）：本支的真实落点是首页（非浏览层），而 store
-            // 可能已被浏览支那句 `startupLanding` 改成那个浏览层（`landStartupBrowser` 压栈途中抛异常时）——不回改的话
+            // 可能已被浏览支那句 `startupLanding` 改成那个浏览层（落浏览层成功、块末 `syncHistory` 抛异常时）——不回改的话
             // 那条记录不会被丢弃，用户随后走进该层会恢复上一会话的位置，与 `docs/spec/browsing.md` 的
             // 「落地层不是记录那一层 ⇒ 当场丢弃」不符。异常若发生在浏览层**已上屏之后**，本句会让该层随后的查询
             // 按「非落地层」收口（记录位置丢掉）——取舍：让 B 案在失败支同样生效。

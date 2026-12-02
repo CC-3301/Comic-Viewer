@@ -37,7 +37,7 @@ internal data class BrowseJumpTarget(
  * 每个目录项的 [BrowseJumpTarget.anchor] 都是链首：目标若不在当前链上（兄弟目录、Komga 的四入口），
  * 导航据此把链钉成「起点层 → 目标」，返回因此落起点层而不是跳走前那一层。
  * 与起点层 id 相等的那一项**目标就是起点层**（两者同一屏内容，指回它才不会压出内容相同的一层）：
- * 它不取根层条目的名字，名字沿用连接名——那一屏的标题口径与进连接时一致。
+ * 菜单文案取根层条目名（[BrowseJumpTarget.label]），那一屏的标题（[BrowseLocation.containerName]）沿用连接名。
  * 目标**就是当前层**时标 [BrowseJumpTarget.isCurrentLayer]：界面据此只刷新这一层而不导航。
  */
 internal fun browseJumpTargets(
