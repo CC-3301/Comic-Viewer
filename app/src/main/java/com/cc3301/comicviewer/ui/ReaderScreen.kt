@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -88,6 +89,8 @@ import com.cc3301.comicviewer.core.input.PointerLedger
 import com.cc3301.comicviewer.core.input.PointerPanel
 import com.cc3301.comicviewer.core.input.ReaderTapEffect
 import com.cc3301.comicviewer.core.input.WheelHandler
+import com.cc3301.comicviewer.core.input.readerEntryPhase
+import com.cc3301.comicviewer.core.input.readerLoadingLayerHidesPointer
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
 import com.cc3301.comicviewer.core.reader.ZoomController
@@ -576,16 +579,6 @@ internal suspend fun LazyListState.freezeScrollAt(index: Int, offset: Int) {
     requestScrollToItem(index, offset)
 }
 
-/**
- * 阅读页外壳是否挂无图标指针：开关「进入阅读器后隐藏指针」打开、且本页**正在加载**
- * （书还没落地、也没有打开失败）时成立。
- *
- * 外壳这一层只作默认值（`overrideDescendants = false`）：正文组合出来后有自己那层
- * （`overrideDescendants = true`）接管。打开失败界面不隐藏——错误提示与重试要能看见光标。
- */
-internal fun readerShellHidesPointer(enterHidesPointer: Boolean, opened: Boolean, failed: Boolean): Boolean =
-    enterHidesPointer && !opened && !failed
-
 /** 系统的无图标（`TYPE_NULL`）：指针隐藏时挂的悬停图标 */
 @Composable
 private fun rememberNullPointerIcon(): PointerIcon {
@@ -608,8 +601,8 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
     var error by remember(bookId) { mutableStateOf<String?>(null) }
     // 打开失败的重试（断链/超时后不必退出重进）
     var reloadTick by remember(bookId) { mutableStateOf(0) }
-    // 「进入阅读器后隐藏指针」：进档这一刻读一次（开关改动下次进阅读器生效，不打断正在看的书）
-    val enterHidesPointer = remember(bookId) { AppSettings.hidePointerOnEntry }
+    // 「进入阅读器后隐藏指针」：进档这一刻读一次，加载层与正文共用这一份（开关改动下次进阅读器生效）
+    val hidePointerOnEntry = remember(bookId) { AppSettings.hidePointerOnEntry }
 
     // 打开态按书分槽：换书 = 换一本书的打开态，上一本的句柄与落点一律不带过来，
     // 新书打开完成前停在「准备打开…」（spinner + 文案，不残留上一本页面；四条入口共用这一分支）。
@@ -698,15 +691,20 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
     // 根背景：**恒黑**——从进档（书还没落地）到就绪一路黑底，不随就绪变。
     // 等页期间因此不会有整屏翻色（「未就绪用主题背景色」会在就绪前后的黑底之间闪一下）。
     // 空态与失败文案都是白字：压在黑底上读得到。
-    // 开关打开时，加载阶段（书还没落地、整屏黑底）也把指针藏起来：外壳这层只作默认值，
-    // 正文组合出来后由正文那层（`overrideDescendants = true`）自己接管。
+    // 加载层（进入阅读页到书落地之间的黑底）是除正文根容器外唯一挂指针图标的地方：
+    // 开关打开时它也挂无图标（`overrideDescendants = false`），书落地后由根容器接管。
     val nullPointerIcon = rememberNullPointerIcon()
+    val entryPhase = readerEntryPhase(
+        opened = loaded != null,
+        failed = error != null,
+        pageCount = loaded?.handle?.pageCount ?: 0,
+    )
     Box(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
             .then(
-                if (readerShellHidesPointer(enterHidesPointer, opened = loaded != null, failed = error != null)) {
+                if (readerLoadingLayerHidesPointer(hidePointerOnEntry, entryPhase)) {
                     Modifier.pointerHoverIcon(nullPointerIcon)
                 } else {
                     Modifier
@@ -763,6 +761,7 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
                             contentAlpha = contentAlpha,
                             onPageSettled = readiness::onPageSettled,
                             entryPageSettled = entryPageSettled,
+                            hidePointerOnEntry = hidePointerOnEntry,
                         )
                     }
                 }
@@ -797,9 +796,21 @@ private fun ReaderContent(
     onPageSettled: (Int, Boolean, Boolean) -> Unit,
     /** 入口页（= 下面那个 [startIndex]）到位了吗：与 [startIndex] 一起构成**每页**自己的判据 */
     entryPageSettled: Boolean,
+    /** 「进入阅读器后隐藏指针」：进档时读一次，加载层与正文共用 */
+    hidePointerOnEntry: Boolean,
 ) {
     key(bookId) {
-        ReaderSessionContent(source, bookId, handle, startIndex, onOpenBook, contentAlpha, onPageSettled, entryPageSettled)
+        ReaderSessionContent(
+            source,
+            bookId,
+            handle,
+            startIndex,
+            onOpenBook,
+            contentAlpha,
+            onPageSettled,
+            entryPageSettled,
+            hidePointerOnEntry,
+        )
     }
 }
 
@@ -819,6 +830,8 @@ private fun ReaderSessionContent(
     onPageSettled: (Int, Boolean, Boolean) -> Unit,
     /** 入口页（= 上面的 [startIndex]）到位了吗（首批窗口里只有它走空占位） */
     entryPageSettled: Boolean,
+    /** 「进入阅读器后隐藏指针」：进档时读一次，加载层与正文共用 */
+    hidePointerOnEntry: Boolean,
 ) {
     // 恢复位置要把记住的页比例按**页容器宽**折成页高，宽度只在布局约束里有；这里量一次交给正文，
     // 正文因此能在组合期算出 LazyListState 的初值（首帧就落在离开时那一处，不必先落页首再滚一次）。
@@ -832,6 +845,7 @@ private fun ReaderSessionContent(
             contentAlpha = contentAlpha,
             onPageSettled = onPageSettled,
             entryPageSettled = entryPageSettled,
+            hidePointerOnEntry = hidePointerOnEntry,
             containerWidthPx = constraints.maxWidth,
             containerHeightPx = constraints.maxHeight,
         )
@@ -855,6 +869,8 @@ private fun ReaderSessionBody(
     onPageSettled: (Int, Boolean, Boolean) -> Unit,
     /** 入口页（= 上面的 [startIndex]）到位了吗（首批窗口里只有它走空占位） */
     entryPageSettled: Boolean,
+    /** 「进入阅读器后隐藏指针」：进档时读一次，加载层与正文共用 */
+    hidePointerOnEntry: Boolean,
     /** 页容器宽（px）：恢复时把记住的页比例换成页高，占位高也用同一个宽度 */
     containerWidthPx: Int,
     /** 页容器高（px）：一屏高——首屏要取几页页头、以及页高退路的第三级都用它 */
@@ -1077,13 +1093,13 @@ private fun ReaderSessionBody(
     val hostView = LocalView.current
     // 指针自动隐藏（spec §指针自动隐藏）：判据在 `core/input/PointerAutoHide`（时钟注入，单测锁定），
     // 这里只做事件翻译与图标切换。
-    // 进入即隐藏（spec §指针自动隐藏）：开关打开时，正文这一层组合出来的当帧就进入隐藏态——
-    // 等价于喂一次「立即隐藏」（[PointerAutoHide.onTouch]，没有面板在场时直接隐藏）。
-    // 不能等组合出来之后才隐藏：那一帧图标还是系统箭头，页面一出现光标会闪回来再等 3 秒。
-    // 阅读菜单若已在场，随后的 setPanelPresent 会恢复指针（覆盖层在场不隐藏，进这一刻同样适用）。
+    // 进入即隐藏（spec §指针自动隐藏）：开关打开时，正文这一层组合出来的当帧就进入隐藏态，
+    // 页面出现时不会先闪一帧箭头。同一次进入阅读页只执行一次——窗口重建（旋转、切主题、分屏）后不再隐藏。
+    val entryHideDone = rememberSaveable { mutableStateOf(false) }
     val autoHide = remember {
-        PointerAutoHide().apply { if (AppSettings.hidePointerOnEntry) onTouch() }
+        PointerAutoHide().apply { if (hidePointerOnEntry && !entryHideDone.value) onEnterReader() }
     }
+    LaunchedEffect(Unit) { entryHideDone.value = true }
     val deadZonePx by rememberUpdatedState(with(density) { POINTER_MOVE_DEAD_ZONE_DP.dp.toPx() })
     // 界面侧的指针状态只有一个出处：判据类每次改完，界面从同一时刻重读一次（剩余延时由判据类按同一时钟算）。
     // 图标只订阅 hidden；剩余延时只在 effect 里读——在组合体里读它会让整棵正文随每一次鼠标移动重组。

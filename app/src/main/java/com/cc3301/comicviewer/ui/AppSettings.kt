@@ -31,13 +31,7 @@ object AppSettings {
             notifyChanged()
         }
 
-    /**
-     * 「进入阅读器后隐藏指针」：默认关。
-     *
-     * 只管**进入**这一件事：打开时进阅读页当帧就隐藏指针（含黑屏加载阶段），
-     * 此后唤醒与计时照常规规则（移动够死区、点击、开菜单、双击放大恢复，恢复后停 3 秒再隐藏）；
-     * 关闭后仍按停止移动满 3 秒隐藏。开关改动下次进阅读器生效，不打断正在看的书。
-     */
+    /** 「进入阅读器后隐藏指针」：默认关，只管进入那一次（spec §指针自动隐藏「进入即隐藏」）。 */
     var hidePointerOnEntry: Boolean
         get() = prefs.getBoolean(KEY_HIDE_POINTER_ON_ENTRY, false)
         set(value) {
