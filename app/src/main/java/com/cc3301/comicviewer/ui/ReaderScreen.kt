@@ -577,6 +577,25 @@ internal suspend fun LazyListState.freezeScrollAt(index: Int, offset: Int) {
 }
 
 /**
+ * 阅读页外壳是否挂无图标指针：开关「进入阅读器后隐藏指针」打开、且本页**正在加载**
+ * （书还没落地、也没有打开失败）时成立。
+ *
+ * 外壳这一层只作默认值（`overrideDescendants = false`）：正文组合出来后有自己那层
+ * （`overrideDescendants = true`）接管。打开失败界面不隐藏——错误提示与重试要能看见光标。
+ */
+internal fun readerShellHidesPointer(enterHidesPointer: Boolean, opened: Boolean, failed: Boolean): Boolean =
+    enterHidesPointer && !opened && !failed
+
+/** 系统的无图标（`TYPE_NULL`）：指针隐藏时挂的悬停图标 */
+@Composable
+private fun rememberNullPointerIcon(): PointerIcon {
+    val context = LocalContext.current
+    return remember(context) {
+        PointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL))
+    }
+}
+
+/**
  * 阅读器：
  * 黑底、无返回按钮；触摸区域类型 3 在两种模式下规则统一（左=上一页、中=菜单、右=下一页）。
  *
@@ -589,6 +608,8 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
     var error by remember(bookId) { mutableStateOf<String?>(null) }
     // 打开失败的重试（断链/超时后不必退出重进）
     var reloadTick by remember(bookId) { mutableStateOf(0) }
+    // 「进入阅读器后隐藏指针」：进档这一刻读一次（开关改动下次进阅读器生效，不打断正在看的书）
+    val enterHidesPointer = remember(bookId) { AppSettings.hidePointerOnEntry }
 
     // 打开态按书分槽：换书 = 换一本书的打开态，上一本的句柄与落点一律不带过来，
     // 新书打开完成前停在「准备打开…」（spinner + 文案，不残留上一本页面；四条入口共用这一分支）。
@@ -677,10 +698,20 @@ internal fun ReaderScreen(bookId: String, source: Source, connId: Long?, onOpenB
     // 根背景：**恒黑**——从进档（书还没落地）到就绪一路黑底，不随就绪变。
     // 等页期间因此不会有整屏翻色（「未就绪用主题背景色」会在就绪前后的黑底之间闪一下）。
     // 空态与失败文案都是白字：压在黑底上读得到。
+    // 开关打开时，加载阶段（书还没落地、整屏黑底）也把指针藏起来：外壳这层只作默认值，
+    // 正文组合出来后由正文那层（`overrideDescendants = true`）自己接管。
+    val nullPointerIcon = rememberNullPointerIcon()
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .then(
+                if (readerShellHidesPointer(enterHidesPointer, opened = loaded != null, failed = error != null)) {
+                    Modifier.pointerHoverIcon(nullPointerIcon)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         when {
             error != null -> Column(
@@ -1046,7 +1077,13 @@ private fun ReaderSessionBody(
     val hostView = LocalView.current
     // 指针自动隐藏（spec §指针自动隐藏）：判据在 `core/input/PointerAutoHide`（时钟注入，单测锁定），
     // 这里只做事件翻译与图标切换。
-    val autoHide = remember { PointerAutoHide() }
+    // 进入即隐藏（spec §指针自动隐藏）：开关打开时，正文这一层组合出来的当帧就进入隐藏态——
+    // 等价于喂一次「立即隐藏」（[PointerAutoHide.onTouch]，没有面板在场时直接隐藏）。
+    // 不能等组合出来之后才隐藏：那一帧图标还是系统箭头，页面一出现光标会闪回来再等 3 秒。
+    // 阅读菜单若已在场，随后的 setPanelPresent 会恢复指针（覆盖层在场不隐藏，进这一刻同样适用）。
+    val autoHide = remember {
+        PointerAutoHide().apply { if (AppSettings.hidePointerOnEntry) onTouch() }
+    }
     val deadZonePx by rememberUpdatedState(with(density) { POINTER_MOVE_DEAD_ZONE_DP.dp.toPx() })
     // 界面侧的指针状态只有一个出处：判据类每次改完，界面从同一时刻重读一次（剩余延时由判据类按同一时钟算）。
     // 图标只订阅 hidden；剩余延时只在 effect 里读——在组合体里读它会让整棵正文随每一次鼠标移动重组。
@@ -1075,9 +1112,7 @@ private fun ReaderSessionBody(
     }
     // 根容器的悬停图标（spec §指针自动隐藏）：隐藏＝系统的无图标（TYPE_NULL），恢复＝系统箭头。
     // 图标只在这里构造一次，不随重组重取。
-    val hiddenPointerIcon = remember(context) {
-        PointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL))
-    }
+    val hiddenPointerIcon = rememberNullPointerIcon()
     DisposableEffect(hostView) {
         val observer = hostView.viewTreeObserver
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->

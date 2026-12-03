@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(onOpenDrawer: () -> Unit) {
     var alwaysFirst by remember { mutableStateOf(AppSettings.alwaysOpenFirstPage) }
+    var hidePointerOnEntry by remember { mutableStateOf(AppSettings.hidePointerOnEntry) }
     var startupPage by remember { mutableStateOf(AppSettings.startupPage) }
     var mode by remember { mutableStateOf(AppSettings.readingMode) }
     var direction by remember { mutableStateOf(AppSettings.pageDirection) }
@@ -283,6 +284,24 @@ fun SettingsScreen(onOpenDrawer: () -> Unit) {
                 Text("始终从第一页打开", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 // 点击语义统一由行上的 toggleable 提供（TalkBack 单焦点）
                 Switch(checked = alwaysFirst, onCheckedChange = null)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = hidePointerOnEntry,
+                        role = Role.Switch,
+                        onValueChange = {
+                            hidePointerOnEntry = it
+                            AppSettings.hidePointerOnEntry = it
+                        },
+                    )
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("进入阅读器后隐藏指针", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                // 点击语义统一由行上的 toggleable 提供（TalkBack 单焦点）
+                Switch(checked = hidePointerOnEntry, onCheckedChange = null)
             }
 
             // ---------- 浏览 ----------
