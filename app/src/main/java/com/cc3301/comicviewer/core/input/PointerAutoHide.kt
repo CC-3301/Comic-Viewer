@@ -189,10 +189,14 @@ internal fun readerEntryPhase(opened: Boolean, failed: Boolean, pageCount: Int):
 }
 
 /**
- * 加载层是否挂无图标：开关「进入阅读器后隐藏指针」打开、且本页确实在加载中。
+ * 加载层是否挂无图标：开关「进入阅读器后隐藏指针」打开、本页确实在加载中、且这次进入还没执行过隐藏。
  *
  * 加载层是除正文根容器外唯一允许挂指针图标的地方（`overrideDescendants = false`），
- * 书落地后由根容器接管。
+ * 书落地后由根容器接管。[entryHideDone] 与正文共用同一个「只执行一次」的门——
+ * 窗口重建（旋转、切主题、分屏）后不再挂无图标，指针保持可见。
  */
-internal fun readerLoadingLayerHidesPointer(hidePointerOnEntry: Boolean, phase: ReaderEntryPhase): Boolean =
-    hidePointerOnEntry && phase == ReaderEntryPhase.LOADING
+internal fun readerLoadingLayerHidesPointer(
+    hidePointerOnEntry: Boolean,
+    phase: ReaderEntryPhase,
+    entryHideDone: Boolean,
+): Boolean = hidePointerOnEntry && phase == ReaderEntryPhase.LOADING && !entryHideDone

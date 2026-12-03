@@ -20,30 +20,71 @@ class PointerEntryHideTest {
     }
 
     @Test
-    fun `开关打开时加载层隐藏指针`() {
-        assertTrue(readerLoadingLayerHidesPointer(hidePointerOnEntry = true, phase = ReaderEntryPhase.LOADING))
+    fun `首进还在加载时 加载层隐藏指针`() {
+        assertTrue(
+            readerLoadingLayerHidesPointer(
+                hidePointerOnEntry = true,
+                phase = ReaderEntryPhase.LOADING,
+                entryHideDone = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `这次进入已执行过隐藏后 加载层不再挂无图标`() {
+        assertFalse(
+            readerLoadingLayerHidesPointer(
+                hidePointerOnEntry = true,
+                phase = ReaderEntryPhase.LOADING,
+                entryHideDone = true,
+            ),
+        )
     }
 
     @Test
     fun `开关关闭时加载层不隐藏指针`() {
-        assertFalse(readerLoadingLayerHidesPointer(hidePointerOnEntry = false, phase = ReaderEntryPhase.LOADING))
+        assertFalse(
+            readerLoadingLayerHidesPointer(
+                hidePointerOnEntry = false,
+                phase = ReaderEntryPhase.LOADING,
+                entryHideDone = false,
+            ),
+        )
     }
 
     @Test
     fun `打开失败不算进入阅读页 指针保持可见`() {
         assertEquals(ReaderEntryPhase.FAILED, readerEntryPhase(opened = false, failed = true, pageCount = 0))
-        assertFalse(readerLoadingLayerHidesPointer(hidePointerOnEntry = true, phase = ReaderEntryPhase.FAILED))
+        assertFalse(
+            readerLoadingLayerHidesPointer(
+                hidePointerOnEntry = true,
+                phase = ReaderEntryPhase.FAILED,
+                entryHideDone = false,
+            ),
+        )
     }
 
     @Test
     fun `空书不算进入阅读页 指针保持可见`() {
         assertEquals(ReaderEntryPhase.EMPTY_BOOK, readerEntryPhase(opened = true, failed = false, pageCount = 0))
-        assertFalse(readerLoadingLayerHidesPointer(hidePointerOnEntry = true, phase = ReaderEntryPhase.EMPTY_BOOK))
+        assertFalse(
+            readerLoadingLayerHidesPointer(
+                hidePointerOnEntry = true,
+                phase = ReaderEntryPhase.EMPTY_BOOK,
+                entryHideDone = false,
+            ),
+        )
     }
 
     @Test
     fun `已有正文时隐藏由根容器接续`() {
         assertEquals(ReaderEntryPhase.READING, readerEntryPhase(opened = true, failed = false, pageCount = 12))
-        assertFalse(readerLoadingLayerHidesPointer(hidePointerOnEntry = true, phase = ReaderEntryPhase.READING))
+        assertFalse(
+            readerLoadingLayerHidesPointer(
+                hidePointerOnEntry = true,
+                phase = ReaderEntryPhase.READING,
+                entryHideDone = false,
+            ),
+        )
     }
 }
