@@ -4,22 +4,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 阅读器点击准入：五条拦截的先后与合取（规格见 `docs/spec/reader.md` §回前台点击屏蔽、
- * §底边系统手势带、§指针自动隐藏）。
+ * 阅读器点击准入：四条拦截的先后与合取（规格见 `docs/spec/reader.md` §回前台点击屏蔽、
+ * §底边系统手势带）。
  *
- * 判据按固定顺序——唤醒段 → 回前台 300ms → 底边系统手势带 → 双指同落 → 位移越斜率；
- * 先命中的一条就是结论，五条全过才是 [ClickVerdict.Admitted]。按下那一刻判前四条（位移必然为零），
+ * 判据按固定顺序——回前台 300ms → 底边系统手势带 → 双指同落 → 位移越斜率；
+ * 先命中的一条就是结论，四条全过才是 [ClickVerdict.Admitted]。按下那一刻判前三条（位移必然为零），
  * 后两条的位移一半在本段逐帧再判。
  */
 class ClickAdmissionTest {
 
-    /** 一份准入判据：默认五条全过，用例按需打开某一条 */
+    /** 一份准入判据：默认四条全过，用例按需打开某一条 */
     private fun admission(
-        inWakeSegment: Boolean = false,
         foregroundAllowsClick: Boolean = true,
         bottomStripPx: Float = 0f,
     ) = ClickAdmission(
-        inWakeSegment = { inWakeSegment },
         foregroundAllowsClick = { foregroundAllowsClick },
         bottomStripPx = bottomStripPx,
     )
@@ -40,17 +38,10 @@ class ClickAdmissionTest {
     ) = whileHeld(x = x, y = y, downX = 0f, downY = 0f, slopPx = slopPx, foreignNewDown = foreignNewDown)
 
     @Test
-    fun `五条全过才算点击`() {
+    fun `四条全过才算点击`() {
         val admission = admission()
-        assertEquals("按下那一刻五条全过", ClickVerdict.Admitted, admission.down())
+        assertEquals("按下那一刻四条全过", ClickVerdict.Admitted, admission.down())
         assertEquals("本段没有移动、没有第二指", ClickVerdict.Admitted, admission.held())
-    }
-
-    @Test
-    fun `唤醒段优先于其余四条`() {
-        val verdict = admission(inWakeSegment = true, foregroundAllowsClick = false, bottomStripPx = 100f)
-            .down(y = 950f, multiDown = true)
-        assertEquals("隐藏时那一次按下只唤醒指针，其余四条不再看", ClickVerdict.WakeSegment, verdict)
     }
 
     @Test
@@ -73,8 +64,7 @@ class ClickAdmissionTest {
     }
 
     @Test
-    fun `五条各自单独都能拦下`() {
-        assertEquals("唤醒段", ClickVerdict.WakeSegment, admission(inWakeSegment = true).down())
+    fun `四条各自单独都能拦下`() {
         assertEquals("回前台屏蔽", ClickVerdict.ForegroundGate, admission(foregroundAllowsClick = false).down())
         assertEquals("底边系统手势带", ClickVerdict.BottomGestureStrip, admission(bottomStripPx = 100f).down(y = 950f))
         assertEquals("双指同落", ClickVerdict.MultiPointerDown, admission().down(multiDown = true))

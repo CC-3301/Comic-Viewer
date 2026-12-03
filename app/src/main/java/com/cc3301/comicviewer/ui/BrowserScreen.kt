@@ -790,7 +790,7 @@ fun BrowserScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 // 浏览页不判跳页暂停，没有要报的落地增量
-                                .mouseDragScroll(listState, inWakeSegment = { false }) {},
+                                .mouseDragScroll(listState) {},
                         ) {
                             // 截断提示：当第一行，随列表滚动（它是 Lazy 项，算在滑条分母里）
                             pager.truncationNotice?.let { notice ->
@@ -955,7 +955,7 @@ private fun BrowserGrid(
             modifier = Modifier
                 .fillMaxSize()
                 // 同上：浏览页没有跳页暂停要解除
-                .mouseDragScroll(state, inWakeSegment = { false }) {},
+                .mouseDragScroll(state) {},
             // 横竖分量各一份常量：水平 20dp（滑条留白）、纵向 12dp（由模块的 [browseTopContentPadding] 一处给出）
             contentPadding = PaddingValues(
                 start = GRID_CONTENT_PADDING_HORIZONTAL,

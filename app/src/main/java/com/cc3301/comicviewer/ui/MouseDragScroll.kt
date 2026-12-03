@@ -55,8 +55,6 @@ import kotlinx.coroutines.launch
  * - 在 [PointerEventPass.Initial] 里读事件，因此**外层的下拉更新先看到、先消费**（`ui/PullToRefreshArea`
  *   在列表顶部向下拖动时消费掉增量），本修饰符看到已消费的增量即整段让位——不会「又刷新又滚动」。
  * - 越过触摸斜率才算拖动（只看纵向累计位移，与内建滚动同一口径）；因此阅读器的左键单击仍走触摸区域。
- * - 唤醒段里的按下整段让位：指针隐藏时的那一次左键按下只唤醒指针（判据在 `core/input/PointerAutoHide`），
- *   本修饰符在按下那一刻问一次，这一段不滚、也不给惯性。
  * - 窗口失焦即作废：失焦一次，焦点代号加一；拖动段与惯性在**要落地的那一刻**比一次代号，
  *   不等即整段作废——不靠取消输入协程、也不等界面重组，因此后到的指针事件同样滚不动，
  *   回到前台不补跑、画面停在失焦那一刻。
@@ -69,11 +67,6 @@ import kotlinx.coroutines.launch
  */
 internal fun Modifier.mouseDragScroll(
     state: ScrollableState,
-    /**
-     * 这一次按下是不是「隐藏时按下唤醒指针」那一段里的（判据在 `core/input/PointerAutoHide.inWakeSegment`）：
-     * 是则本段整段让位，不滚也不给惯性。必填：不处理指针的页面给 `{ false }`，不靠省参数静默失效。
-     */
-    inWakeSegment: () -> Boolean,
     /**
      * 每真的落地一份拖动增量报一次（容器吃下的增量非零）：条漫据此解除跳页钉住
      * （见 `core/touch/WebtoonJumpPin`）。带内起手的段整段作废、一帧都不滚，滚到头的增量
@@ -125,7 +118,6 @@ internal fun Modifier.mouseDragScroll(
                                 windowHeightPx = hostView.rootView.height.toFloat(),
                                 bands = gestureBands.value,
                             ),
-                            inWakeSegment = inWakeSegment(),
                         ),
                     )
                     tracker.resetTracking()

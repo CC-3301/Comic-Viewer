@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * 鼠标左键拖动滚动（纯函数落点）：
  * 触摸斜率以内不算拖动（左键单击不受影响）、越过斜率后按增量跟手滚动、松手按指针速度给惯性、
- * 被下拉更新消费的整段让位、唤醒段的按下整段让位、触摸源一律不介入、跨过窗口失焦的段整段作废、
+ * 被下拉更新消费的整段让位、触摸源一律不介入、跨过窗口失焦的段整段作废、
  * 从边的系统手势带内起手的整段作废（不滚、不给惯性）。
  */
 class MouseDragScrollGestureTest {
@@ -21,14 +21,12 @@ class MouseDragScrollGestureTest {
         fromMousePrimary: Boolean = true,
         epoch: Int = 0,
         systemOwnsGesture: Boolean = false,
-        inWakeSegment: Boolean = false,
     ) = handle(
         MouseDragInput.Down(
             y = y,
             fromMousePrimary = fromMousePrimary,
             focusEpoch = epoch,
             systemOwnsGesture = systemOwnsGesture,
-            inWakeSegment = inWakeSegment,
         ),
     )
 
@@ -123,17 +121,6 @@ class MouseDragScrollGestureTest {
         assertTrue(g.moveTo(y = 30f, consumed = true).isEmpty())
         // 本次按下不再介入（不出现「又刷新又滚动」）
         assertTrue(g.moveTo(y = 60f).isEmpty())
-        assertTrue("让位之后抬手也不给惯性", g.release(velocityY = -1500f).fling() == null)
-    }
-
-    // ---------- 唤醒段 ----------
-
-    @Test
-    fun `唤醒段的拖动整段让位 之后不再滚动`() {
-        val g = gesture()
-        // 指针隐藏时按下左键：根容器判定这是唤醒段
-        g.press(y = 0f, inWakeSegment = true)
-        assertTrue("唤醒段里按下之后的拖动不滚", g.moveTo(y = 30f).isEmpty())
         assertTrue("让位之后抬手也不给惯性", g.release(velocityY = -1500f).fling() == null)
     }
 
