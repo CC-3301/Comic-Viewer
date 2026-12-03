@@ -71,15 +71,6 @@ class AppSettingsTest {
     }
 
     @Test
-    fun `进入阅读器后隐藏指针 默认关 可写可读并递增版本号`() {
-        assertFalse(AppSettings.hidePointerOnEntry)
-        val before = AppSettings.revision
-        AppSettings.hidePointerOnEntry = true
-        assertTrue(AppSettings.hidePointerOnEntry)
-        assertEquals(before + 1, AppSettings.revision)
-    }
-
-    @Test
     fun `进入子目录回到顶部 默认关 可写可读并递增版本号`() {
         assertFalse(AppSettings.scrollToTopOnEnterSubdirectory)
 

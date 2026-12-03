@@ -42,8 +42,7 @@ private data class AcceptedPointerPosition(val x: Float, val y: Float)
  * - **立即恢复**：面板出现 [setPanelPresent]、双击放大 [onDoubleTapZoom]。恢复后重新开始计时；面板全部退场后同样重新计时。
  * - **面板在场时不隐藏**：阅读菜单与跨书条都要用鼠标点，指针在这期间藏起来就点不着了；
  *   这期间落在它们上的触摸也不隐藏。
- * - **立即隐藏**：没有面板在场时的触摸（[onTouch]），即触摸正文；开关「进入阅读器后隐藏指针」打开时，
- *   进入阅读页那一次也走这一条（[onEnterReader]），覆盖层在场则不动。
+ * - **立即隐藏**：没有面板在场时的触摸（[onTouch]），即触摸正文。
  * - **滚轮**：判据没有这一项输入，界面对滚轮不喂任何东西——它既不恢复也不重置计时。
  *
  * @param nowMillis 时钟（注入以便单测）
@@ -85,13 +84,9 @@ internal class PointerAutoHide(
     }
 
     /** 触摸 / 手写笔按下：没有面板在场时立即隐藏（菜单开着时触摸落在菜单上，点菜单不隐藏指针） */
-    fun onTouch() = hideUnlessPanelPresent()
-
-    /**
-     * 「进入阅读器后隐藏指针」（spec §指针自动隐藏「进入即隐藏」）：进入阅读页时喂一次。
-     * 覆盖层在场则不动（覆盖层在场不隐藏的规则同样适用于进入时刻），否则立即隐藏。
-     */
-    fun onEnterReader() = hideUnlessPanelPresent()
+    fun onTouch() {
+        if (panelsPresent.isEmpty()) hide()
+    }
 
     /**
      * 隐藏时的左键或右键按下：恢复指针并重新开始计时，唤醒段从这一刻成立。
@@ -146,10 +141,6 @@ internal class PointerAutoHide(
             (lastMoveMillis + POINTER_HIDE_DELAY_MILLIS - nowMillis()).coerceAtLeast(0L)
         }
 
-    private fun hideUnlessPanelPresent() {
-        if (panelsPresent.isEmpty()) hide()
-    }
-
     private fun hide() {
         hidden = true
     }
@@ -160,43 +151,3 @@ internal class PointerAutoHide(
         lastMoveMillis = nowMillis()
     }
 }
-
-/**
- * 阅读页在「进入即隐藏」口径下的情形（spec §指针自动隐藏「进入即隐藏」）。
- *
- * 只有 [LOADING] 算「进入阅读页的加载阶段」；空书与打开失败都不算进入阅读页，指针保持可见。
- */
-internal enum class ReaderEntryPhase {
-    /** 加载层：书还没落地，也没有打开失败 */
-    LOADING,
-
-    /** 空书（0 页）：不算进入阅读页，指针保持可见 */
-    EMPTY_BOOK,
-
-    /** 打开失败界面：不算进入阅读页，错误提示与重试要能看见光标 */
-    FAILED,
-
-    /** 已有正文：隐藏由正文的根容器接续 */
-    READING,
-}
-
-/** 本页处在哪一种情形：打开失败优先，其次「书还没落地」是加载中，落地后按页数分空书与正文 */
-internal fun readerEntryPhase(opened: Boolean, failed: Boolean, pageCount: Int): ReaderEntryPhase = when {
-    failed -> ReaderEntryPhase.FAILED
-    !opened -> ReaderEntryPhase.LOADING
-    pageCount == 0 -> ReaderEntryPhase.EMPTY_BOOK
-    else -> ReaderEntryPhase.READING
-}
-
-/**
- * 加载层是否挂无图标：开关「进入阅读器后隐藏指针」打开、本页确实在加载中、且这次进入还没执行过隐藏。
- *
- * 加载层是除正文根容器外唯一允许挂指针图标的地方（`overrideDescendants = false`），
- * 书落地后由根容器接管。[entryHideDone] 与正文共用同一个「只执行一次」的门——
- * 窗口重建（旋转、切主题、分屏）后不再挂无图标，指针保持可见。
- */
-internal fun readerLoadingLayerHidesPointer(
-    hidePointerOnEntry: Boolean,
-    phase: ReaderEntryPhase,
-    entryHideDone: Boolean,
-): Boolean = hidePointerOnEntry && phase == ReaderEntryPhase.LOADING && !entryHideDone

@@ -21,7 +21,7 @@ import org.junit.Test
  *    可见时返回 false（点击照常），也不重置计时；抬起后的下一次点击照常；
  * 5. **其他恢复**：双击放大、阅读菜单出现、跨书条出现；恢复后重新开始计时；
  * 6. **面板在场时不隐藏**：这期间触摸面板也不隐藏，退场后重新计时；
- * 7. **立即隐藏**：没有面板在场时触摸正文；开关打开时进入阅读页也走这一条（覆盖层在场的规则同样适用）；
+ * 7. **立即隐藏**：没有面板在场时触摸正文；
  * 8. **滚轮不参与**：判据没有滚轮这一项输入——界面对滚轮不喂任何东西，因此它既不恢复也不重置计时。
  */
 class PointerAutoHideTest {
@@ -279,20 +279,6 @@ class PointerAutoHideTest {
         assertFalse(pointer.hidden)
         touch()
         assertTrue("没有面板在场时触摸正文立即隐藏", pointer.hidden)
-    }
-
-    @Test
-    fun `进入阅读页立即隐藏`() {
-        assertFalse(pointer.hidden)
-        pointer.onEnterReader()
-        assertTrue("进入阅读页这一次直接进入隐藏态", pointer.hidden)
-    }
-
-    @Test
-    fun `覆盖层在场时进入阅读页不隐藏`() {
-        pointer.setPanelPresent(PointerPanel.MENU, true)
-        pointer.onEnterReader()
-        assertFalse("覆盖层在场不隐藏的规则同样适用于进入时刻", pointer.hidden)
     }
 
     // --- 到点剩余延时（界面只等这个值）---
