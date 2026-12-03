@@ -31,6 +31,14 @@ object AppSettings {
             notifyChanged()
         }
 
+    /** 「进入阅读器后隐藏指针」：默认关，只管进入那一次（spec §指针自动隐藏「进入即隐藏」）。 */
+    var hidePointerOnEntry: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_POINTER_ON_ENTRY, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HIDE_POINTER_ON_ENTRY, value).apply()
+            notifyChanged()
+        }
+
     /** 全局阅读模式：条漫 / 单页（只在此处切换，阅读菜单无入口） */
     var readingMode: ReadingMode
         get() = ReadingMode.fromKey(prefs.getString(KEY_READING_MODE, null))
@@ -128,6 +136,7 @@ object AppSettings {
     internal const val PREFS_NAME = "settings"
 
     private const val KEY_ALWAYS_FIRST_PAGE = "always_open_first_page"
+    private const val KEY_HIDE_POINTER_ON_ENTRY = "hide_pointer_on_entry"
     private const val KEY_READING_MODE = "reading_mode"
     private const val KEY_PAGE_DIRECTION = "page_direction"
     private const val KEY_DOUBLE_TAP_SCALE = "double_tap_scale"
