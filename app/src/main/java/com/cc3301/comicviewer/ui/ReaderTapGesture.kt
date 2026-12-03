@@ -82,7 +82,7 @@ internal object ReaderTapGesture {
  * （含鼠标快速双击）；坏掉的表现是「双击不放大」或「单击没反应」。
  */
 internal suspend fun PointerInputScope.detectReaderTapGestures(
-    /** 点击准入：这一次按下算不算点击（五条判据与先后在 [ClickAdmission]） */
+    /** 点击准入：这一次按下算不算点击（四条判据与先后在 [ClickAdmission]） */
     admission: ClickAdmission,
     /** 效果回调：只发单击与双击，坐标是容器本地 px */
     onEffect: (ReaderTapEffect) -> Unit,
@@ -110,10 +110,9 @@ internal suspend fun PointerInputScope.detectReaderTapGestures(
             heightPx = heightPx,
             multiDown = startFrame.multiDown,
         )
-        // 唤醒段、回前台屏蔽、底边系统手势带：这一段不归点按通道，按下也不消费
+        // 回前台屏蔽、底边系统手势带：这一段不归点按通道，按下也不消费
         // （拖动滚动与双指缩放仍由各自的手势通道接管）
-        if (verdict == ClickVerdict.WakeSegment ||
-            verdict == ClickVerdict.ForegroundGate ||
+        if (verdict == ClickVerdict.ForegroundGate ||
             verdict == ClickVerdict.BottomGestureStrip
         ) {
             return@awaitEachGesture

@@ -40,11 +40,9 @@ class ReaderRightClickSegmentTest {
     }
 
     /**
-     * [wakeConsumed] = 这一次按下属于「隐藏时按下唤醒指针」的那一段（根容器已把它消费掉）；
      * [onPointerEvent] 每有一个指针事件到这一层就调一次，给「事件确实送达」的正向对照用。
      */
     private fun screen(
-        wakeConsumed: Boolean = false,
         onPointerEvent: () -> Unit = {},
     ): Pair<Probe, ComposeView> {
         val probe = Probe()
@@ -65,9 +63,8 @@ class ReaderRightClickSegmentTest {
                         }
                         .pointerInput(Unit) {
                             detectReaderTapGestures(
-                                // 可见态、不在回前台屏蔽与手势带内：这几条只看「一次右键算几次」与唤醒段
+                                // 可见态、不在回前台屏蔽与手势带内：这几条只看「一次右键算几次」
                                 admission = ClickAdmission(
-                                    inWakeSegment = { wakeConsumed },
                                     foregroundAllowsClick = { true },
                                     bottomStripPx = 0f,
                                 ),
@@ -176,15 +173,6 @@ class ReaderRightClickSegmentTest {
         )
         assertEquals("generic 的次键事件不得落成单击", 0, probe.taps)
         assertEquals("generic 的次键事件不得落成双击", 0, probe.doubles)
-    }
-
-    @Test
-    fun `隐藏时右键那一段不落地`() {
-        val (probe, view) = screen(wakeConsumed = true)
-        view.rightClick()
-        view.layoutUntil(SCREEN_W, SCREEN_H) { probe.taps + probe.doubles > 0 }
-        assertEquals("隐藏时的右键只唤醒指针，不翻页、不呼菜单", 0, probe.taps)
-        assertEquals("唤醒段不计入双击历史", 0, probe.doubles)
     }
 
     @Test
