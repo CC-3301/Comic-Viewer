@@ -235,16 +235,14 @@ internal class SmbjSessionOpener(private val config: SmbConnectionConfig) : SmbS
             // 与旧句柄不相干，因此丢出去关即可（失败只打点、不上抛）。
             closeLaunchMs = timed { previous?.let(::closeOldSessionAsync) }.second
             segment = SmbRebuildSegment.CONNECT
-            val client = SMBClient(libraryConfig())
+            val client = SMBClient(smbClientConfig())
             newClient = client
             val (connection, connectElapsedMs) = timed { client.connect(config.host, config.port) }
             connectMs = connectElapsedMs
             newConnection = connection
             segment = SmbRebuildSegment.AUTH
             val (session, authElapsedMs) = timed {
-                connection.authenticate(
-                    AuthenticationContext(config.username, config.password.toCharArray(), config.domain),
-                )
+                connection.authenticate(smbAuthentication(config))
             }
             authMs = authElapsedMs
             newSession = session
@@ -296,15 +294,27 @@ internal class SmbjSessionOpener(private val config: SmbConnectionConfig) : SmbS
         return value to elapsedMs(started)
     }
 
-    private fun libraryConfig(): LibrarySmbConfig = LibrarySmbConfig.builder()
-        .withTimeout(SmbjTransport.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .withSoTimeout(SmbjTransport.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .build()
-
     private companion object {
         private const val NANOS_PER_MS: Long = 1_000_000L
     }
 }
+
+/**
+ * smbj 认证上下文：用户名为空 = Guest 匿名访问（密码与域此时不参与认证），
+ * 填了用户名才用密码与域。共享会话与共享枚举共用这一处判定。
+ */
+internal fun smbAuthentication(config: SmbConnectionConfig): AuthenticationContext =
+    if (config.username.isEmpty()) {
+        AuthenticationContext.guest()
+    } else {
+        AuthenticationContext(config.username, config.password.toCharArray(), config.domain)
+    }
+
+/** smbj 客户端配置：建连与读超时（共享会话与共享枚举共用同一档） */
+internal fun smbClientConfig(): LibrarySmbConfig = LibrarySmbConfig.builder()
+    .withTimeout(SmbjTransport.CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    .withSoTimeout(SmbjTransport.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    .build()
 
 /**
  * 异步关旧会话用的线程：进程内共享一条（一次重建至多丢一个关闭任务，排得下）。

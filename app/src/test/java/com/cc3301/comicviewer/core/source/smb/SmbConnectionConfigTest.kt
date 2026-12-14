@@ -105,8 +105,9 @@ class SmbConnectionConfigTest {
     fun `损坏 JSON 或缺失必填字段返回 null`() {
         assertNull(SmbConnectionConfig.fromJson("{not json"))
         assertNull(SmbConnectionConfig.fromJson("{}"))
-        assertNull(SmbConnectionConfig.fromJson("{\"host\":\"nas\"}"))
         assertNull(SmbConnectionConfig.fromJson("{\"share\":\"comics\"}"))
+        // 路径可留空：只有主机的配置合法（服务器根）
+        assertEquals(SmbConnectionConfig(host = "nas", share = ""), SmbConnectionConfig.fromJson("{\"host\":\"nas\"}"))
     }
 
     @Test
@@ -124,6 +125,9 @@ class SmbConnectionConfigTest {
         assertEquals("nas.local:4450/comics/manga", full.displayName)
         // 省略端口（portExplicit 缺省 false）：不补默认端口
         assertEquals("nas.local/comics/manga", full.copy(port = 445).displayName)
+        // 路径留空（服务器根）：展示名只有主机（显式端口照带）
+        assertEquals("nas.local:4450", full.copy(share = "", rootPath = "").displayName)
+        assertEquals("nas.local", full.copy(share = "", rootPath = "", port = 445).displayName)
     }
 
     @Test
@@ -187,7 +191,8 @@ class SmbConnectionConfigTest {
     fun `校验空值与端口边界`() {
         assertNull(SmbConnectionConfig.validate(full))
         assertEquals("请填写服务器地址", SmbConnectionConfig.validate(full.copy(host = " ")))
-        assertEquals("请填写路径（格式：共享名/子目录）", SmbConnectionConfig.validate(full.copy(share = "")))
+        // 路径可留空 = 服务器根
+        assertNull(SmbConnectionConfig.validate(full.copy(share = "")))
         assertEquals("端口必须在 1–65535 之间", SmbConnectionConfig.validate(full.copy(port = 0)))
         assertEquals("端口必须在 1–65535 之间", SmbConnectionConfig.validate(full.copy(port = 70000)))
     }
@@ -195,6 +200,9 @@ class SmbConnectionConfigTest {
     @Test
     fun `表单地址与路径解析成连接字段`() {
         val cases = listOf(
+            // 路径留空 = 服务器根（进入后列共享）
+            Triple("192.0.2.10", "", SmbFormTarget(host = "192.0.2.10")),
+            Triple(" smb://nas.local:1445/ ", " / ", SmbFormTarget(host = "nas.local", port = 1445, portExplicit = true)),
             // 不带端口 = 默认端口；路径只有共享名 = 共享根
             Triple("192.0.2.10", "comics", SmbFormTarget(host = "192.0.2.10", share = "comics")),
             // 带端口 + 共享内子目录
@@ -239,8 +247,9 @@ class SmbConnectionConfigTest {
         assertEquals("请填写服务器地址", SmbConnectionConfig.parseFormTarget("  ", "comics").message)
         assertEquals("请填写服务器地址", SmbConnectionConfig.parseFormTarget("smb://", "comics").message)
         assertEquals("请填写服务器地址", SmbConnectionConfig.parseFormTarget(":1445", "comics").message)
-        assertEquals("请填写路径（格式：共享名/子目录）", SmbConnectionConfig.parseFormTarget("nas", "").message)
-        assertEquals("请填写路径（格式：共享名/子目录）", SmbConnectionConfig.parseFormTarget("nas", "//").message)
+        // 路径留空 = 服务器根：不报错
+        assertNull(SmbConnectionConfig.parseFormTarget("nas", "").message)
+        assertNull(SmbConnectionConfig.parseFormTarget("nas", "//").message)
         assertEquals("路径不能包含 ..", SmbConnectionConfig.parseFormTarget("nas", "comics/../etc").message)
         assertEquals("路径不能包含 ..", SmbConnectionConfig.parseFormTarget("nas", "..").message)
         // 端口非数字 / 越界 / 写成空：都提示范围，不再把空端口当 0
@@ -284,6 +293,7 @@ class SmbConnectionConfigTest {
         assertEquals("[fe80::1]", SmbConnectionConfig.formatAddress("fe80::1", 445))
         assertEquals("[fe80::1]:1445", SmbConnectionConfig.formatAddress("fe80::1", 1445))
         assertEquals("[fe80::1]:1445", SmbConnectionConfig.formatAddress("[fe80::1]", 1445))
+        assertEquals("", SmbConnectionConfig.formatPath("", ""))
         assertEquals("comics", SmbConnectionConfig.formatPath("comics", ""))
         assertEquals("comics", SmbConnectionConfig.formatPath("comics", "/"))
         assertEquals("comics/manga", SmbConnectionConfig.formatPath("comics", "manga"))

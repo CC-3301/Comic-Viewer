@@ -48,7 +48,7 @@ data class SmbConnectionConfig(
      */
     val credentialsNeedReentry: Boolean = false,
 ) {
-    /** 自动拼名：`主机[:端口]/共享名/子目录`（子目录为空即到共享名）。主机为空（配置损坏）时给空串，让展示名回落到兜底名 */
+    /** 自动拼名：`主机[:端口]/共享名/子目录`（子目录为空即到共享名；共享也为空则只有主机）。主机为空（配置损坏）时给空串，让展示名回落到兜底名 */
     private val autoName: String get() =
         if (host.isBlank()) {
             ""
@@ -94,18 +94,17 @@ data class SmbConnectionConfig(
         /** 端口是否由用户显式写过：非敏感，明文落库 */
         private const val KEY_PORT_EXPLICIT = "portExplicit"
 
-        // 校验文案跟表单字段走：地址含端口、共享名与起始目录合成一条「路径」
+        // 校验文案跟表单字段走：地址含端口、共享名与起始目录合成一条「路径」（可留空）
         private const val MESSAGE_ADDRESS_BLANK = "请填写服务器地址"
-        private const val MESSAGE_PATH_BLANK = "请填写路径（格式：共享名/子目录）"
         private const val MESSAGE_PORT_RANGE = "端口必须在 1–65535 之间"
         private const val MESSAGE_PATH_UP = "路径不能包含 .."
 
-        /** 解析失败或必填字段缺失返回 null（配置损坏时由 UI 提示，不崩溃） */
+        /** 解析失败或必填字段（主机）缺失返回 null（配置损坏时由 UI 提示，不崩溃） */
         fun fromJson(json: String): SmbConnectionConfig? = try {
             val obj = JSONObject(json)
             val host = obj.optString(KEY_HOST, "")
             val share = obj.optString(KEY_SHARE, "")
-            if (host.isEmpty() || share.isEmpty()) {
+            if (host.isEmpty()) {
                 null
             } else {
                 // 旧库的明文与密文都认；密文解不出来（换机/密钥失效）时为 null
@@ -136,7 +135,6 @@ data class SmbConnectionConfig(
         /** 校验：合法返回 null，否则返回中文错误提示（兜底路径：进连接前查已存的 configJson） */
         fun validate(config: SmbConnectionConfig): String? = when {
             config.host.isBlank() -> MESSAGE_ADDRESS_BLANK
-            config.share.isBlank() -> MESSAGE_PATH_BLANK
             config.port !in 1..65535 -> MESSAGE_PORT_RANGE
             else -> null
         }
@@ -151,7 +149,8 @@ data class SmbConnectionConfig(
          * 后面的数字与地址本身分不开，故非默认端口的 IPv6 必须带方括号（[formatAddress] 就是这么写的）。
          *
          * 路径：前后空白、`/` 与 `\` 混用、前导/尾随/重复斜杠与 `.` 段都容忍；规范化后第一段即共享名，
-         * 其余段拼成共享内起始目录（不带前导斜杠）；含 `..` 或一段都没有则给中文提示。
+         * 其余段拼成共享内起始目录（不带前导斜杠）；**留空表示服务器根**（共享名为空，进入后列共享）。
+         * 含 `..` 给中文提示。
          *
          * 写了端口（哪怕是 445）会置 [SmbFormTarget.portExplicit]：展示名据此带出端口。
          *
@@ -208,7 +207,6 @@ data class SmbConnectionConfig(
                     else -> if (pathMessage == null) segments.add(segment)
                 }
             }
-            if (pathMessage == null && segments.isEmpty()) pathMessage = MESSAGE_PATH_BLANK
 
             return SmbFormTarget(
                 host = host,
@@ -243,8 +241,9 @@ data class SmbConnectionConfig(
         private fun bracketed(host: String): String =
             if (host.contains(':') && !(host.startsWith("[") && host.endsWith("]"))) "[" + host + "]" else host
 
-        /** 连接字段 → 「路径」回填文本：`共享名/子目录`（起始目录为空即只有共享名） */
+        /** 连接字段 → 「路径」回填文本：`共享名/子目录`（起始目录为空即只有共享名；共享名为空即空串 = 服务器根） */
         fun formatPath(share: String, rootPath: String): String {
+            if (share.isEmpty()) return ""
             val sub = runCatching { SmbPaths.normalize(rootPath) }.getOrNull()
             return when {
                 // 起始目录本身非法（含 ..）：原样带出，让用户在表单里看到问题所在

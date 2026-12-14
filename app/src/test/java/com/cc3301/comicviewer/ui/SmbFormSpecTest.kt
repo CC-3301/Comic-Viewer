@@ -50,7 +50,7 @@ class SmbFormSpecTest {
         // 带括号说明的长标签在设备上换行、第一行被输入框边框缺口截掉（references/9.jpg）
         val labels = SmbFormSpec.fields.associate { it.key to it.label }
         assertEquals("服务器地址", labels["address"])
-        assertEquals("路径", labels["path"])
+        assertEquals("路径（可空）", labels["path"])
         // 其余四个字段短，保留「（可空）」
         assertEquals("名称（可空）", labels["name"])
         assertEquals("用户名（可空）", labels["username"])
@@ -66,7 +66,9 @@ class SmbFormSpecTest {
     @Test
     fun `校验按新字段给中文提示`() {
         assertEquals("请填写服务器地址", SmbFormSpec.validate(values(address = " ", path = "comics")))
-        assertEquals("请填写路径（格式：共享名/子目录）", SmbFormSpec.validate(values(address = "nas", path = " / ")))
+        // 路径留空 = 服务器根：不报错
+        assertNull(SmbFormSpec.validate(values(address = "nas", path = "")))
+        assertNull(SmbFormSpec.validate(values(address = "nas", path = " / ")))
         assertEquals("路径不能包含 ..", SmbFormSpec.validate(values(address = "nas", path = "comics/../etc")))
         assertEquals("端口必须在 1–65535 之间", SmbFormSpec.validate(values(address = "nas:0", path = "comics")))
         assertEquals("端口必须在 1–65535 之间", SmbFormSpec.validate(values(address = "nas:65536", path = "comics")))
@@ -74,6 +76,19 @@ class SmbFormSpecTest {
         assertNull(SmbFormSpec.validate(values(address = "192.0.2.10", path = "comics")))
         assertNull(SmbFormSpec.validate(values(address = " smb://192.0.2.10:1445 ", path = "/comics/第1话/")))
         assertNull(SmbFormSpec.validate(values(address = "[fe80::1]:1445", path = "comics")))
+    }
+
+    @Test
+    fun `路径留空按服务器根保存 展示名与回填只有地址`() {
+        val fields = values(address = "nas.local", path = "")
+
+        val saved = SmbFormSpec.encode(fields)
+        assertEquals(SmbConnectionConfig(host = "nas.local", share = ""), SmbConnectionConfig.fromJson(saved))
+        assertEquals("nas.local", SmbFormSpec.displayName(fields))
+
+        val decoded = SmbFormSpec.decode(saved)
+        assertEquals("nas.local", decoded["address"])
+        assertEquals("", decoded["path"])
     }
 
     @Test

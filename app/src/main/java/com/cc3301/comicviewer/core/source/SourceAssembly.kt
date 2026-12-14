@@ -9,6 +9,8 @@ import com.cc3301.comicviewer.core.source.komga.KomgaSource
 import com.cc3301.comicviewer.core.source.smb.ClassifyingTransport
 import com.cc3301.comicviewer.core.source.smb.SmbBackend
 import com.cc3301.comicviewer.core.source.smb.SmbConnectionConfig
+import com.cc3301.comicviewer.core.source.smb.SmbServerBackend
+import com.cc3301.comicviewer.core.source.smb.SmbjShareLister
 import com.cc3301.comicviewer.core.source.smb.SmbjTransport
 import com.cc3301.comicviewer.core.source.webdav.ClassifyingWebDavTransport
 import com.cc3301.comicviewer.core.source.webdav.HttpWebDavTransport
@@ -149,7 +151,7 @@ internal object SourceAssembly {
         carryRowName = { config, rowName -> config.copy(rowDisplayName = rowName) },
         buildSource = { config, connId, deps ->
             documentTree(
-                backend = SmbBackend(ClassifyingTransport(SmbjTransport(config), config), config),
+                backend = smbBackend(config),
                 connId = connId,
                 deps = deps,
                 sourceType = SourceType.SMB,
@@ -192,6 +194,24 @@ internal object SourceAssembly {
             )
         },
     )
+
+    /**
+     * SMB 后端：路径留空（共享名为空）从服务器根开始，进入后先列共享、点共享再按共享建文件树；
+     * 否则直接用单共享后端。两条路径的节点 id 口径一致（`smb://主机[:端口][/共享名…]`）。
+     */
+    private fun smbBackend(config: SmbConnectionConfig): FsBackend =
+        if (config.share.isEmpty()) {
+            SmbServerBackend(
+                config = config,
+                listShares = { SmbjShareLister(config).shares() },
+                openShare = { share ->
+                    val shareConfig = config.copy(share = share, rootPath = "")
+                    ClassifyingTransport(SmbjTransport(shareConfig), shareConfig)
+                },
+            )
+        } else {
+            SmbBackend(ClassifyingTransport(SmbjTransport(config), config), config)
+        }
 
     /**
      * 文件源（本地 / SMB / WebDAV 共用 [DocumentTreeSource]）的装配尾巴：三份 spec 的差异只有 [backend]

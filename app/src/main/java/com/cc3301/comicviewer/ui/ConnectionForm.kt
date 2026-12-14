@@ -82,7 +82,8 @@ fun connectionFormSpec(type: SourceType): ConnectionFormSpec = when (type) {
 
 /**
  * SMB 连接表单：字段收成「服务器地址（可含端口）+ 路径（共享名/子目录）」，
- * 端口与共享名不再是独立字段；解析口径见 [SmbConnectionConfig.parseFormTarget]。
+ * 端口与共享名不再是独立字段；路径可留空 = 从服务器根开始浏览（进入后列共享），
+ * 用户名为空 = Guest 匿名访问。解析口径见 [SmbConnectionConfig.parseFormTarget]。
  */
 object SmbFormSpec : ConnectionFormSpec {
     override val title: String = "SMB"
@@ -92,7 +93,7 @@ object SmbFormSpec : ConnectionFormSpec {
         // 「可含端口」与「共享名/子目录」的格式说明改由报错文案承载（见 SmbConnectionConfig 的校验常量）
         ConnectionField(CONNECTION_NAME_FIELD, "名称（可空）"),
         ConnectionField("address", "服务器地址"),
-        ConnectionField("path", "路径"),
+        ConnectionField("path", "路径（可空）"),
         ConnectionField("username", "用户名（可空）"),
         ConnectionField("password", "密码（可空）", secret = true),
         ConnectionField("domain", "域（可空）"),
@@ -134,7 +135,7 @@ object SmbFormSpec : ConnectionFormSpec {
         )
     }
 
-    /** 解析成功即已保证主机/共享非空且端口在 1–65535，故不必再走 [SmbConnectionConfig.validate] */
+    /** 解析成功即已保证主机非空且端口在 1–65535（路径可空），故不必再走 [SmbConnectionConfig.validate] */
     override fun validate(values: Map<String, String>): String? = SmbConnectionConfig.parseFormTarget(
         address = values["address"].orEmpty(),
         path = values["path"].orEmpty(),
