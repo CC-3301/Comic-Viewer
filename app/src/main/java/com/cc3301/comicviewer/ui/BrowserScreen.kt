@@ -125,7 +125,7 @@ private val GRID_CELL_SPACING = 6.dp
  *
  * 两档共用同一套枚举 / 方向 / 名称回填 / 进度映射与点击语义（[ListComposition] 的小件），
  * 只有条目渲染层分叉，因此切档不改变条目顺序、方向与点击行为。
- * 手动刷新是**下拉更新**（[PullToRefreshArea]：只认拖拽、滚轮不触发），顶栏的刷新按钮已被「视图」菜单取代。
+ * 手动刷新是**下拉更新**（[PullToRefreshArea]：只认拖拽、滚轮不触发）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -172,7 +172,7 @@ fun BrowserScreen(
     // 会话槽位里**已解析**的来源：同步可用，不必跟异步解析一起等；
     // 它只用来在来源还在解析时先渲染（标题 / 路径菜单）；**冷启动（进程重启）**时槽位为空，
     // 那时界面先等来源解析完，再真列一次目录拿新列表（本页不拿旧列表上屏）。
-    // 重新枚举的计数（下拉更新触发，顶栏不再有刷新按钮）与下拉指示器都在浏览会话模块里
+    // 重新枚举的计数（下拉更新触发）与下拉指示器都在浏览会话模块里
     val reloadTick = browse.reloadTick
     val refreshing = browse.refreshing
     val sessionSource = remember(connId, reloadTick, browseTick) { browse.sessionSource }

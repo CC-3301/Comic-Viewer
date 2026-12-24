@@ -1,5 +1,6 @@
 package com.cc3301.comicviewer.ui.session
 
+import com.cc3301.comicviewer.core.input.ClickVerdict
 import com.cc3301.comicviewer.core.input.ReaderTapEffect
 import com.cc3301.comicviewer.core.reader.VolumeAction
 import com.cc3301.comicviewer.core.source.PerfTiming
@@ -265,6 +266,21 @@ class ReaderSessionTest {
         assertEquals("翻得动时消费", true, session.onWheel(forward = true, port))
         runCurrent()
         assertEquals(listOf(true), port.moved)
+    }
+
+    @Test
+    fun `点击准入与平移斜率由会话给出`() = runTest {
+        val session = session()
+        assertEquals(
+            ClickVerdict.BottomGestureStrip,
+            session.clickAdmission(bottomStripPx = 20f).atDown(y = 90f, heightPx = 100f, multiDown = false),
+        )
+        assertEquals(
+            ClickVerdict.Admitted,
+            session.clickAdmission(bottomStripPx = 20f).atDown(y = 10f, heightPx = 100f, multiDown = false),
+        )
+        assertEquals(100f, session.panSlop(100f, isMouse = false))
+        assertEquals(100f * 0.125f / 18f, session.panSlop(100f, isMouse = true), 0.0001f)
     }
 
     @Test

@@ -16,13 +16,21 @@ import com.cc3301.comicviewer.ui.session.BrowseSession
  * 滚动位置的测量接线：只把界面这一侧的滚动状态读数喂给浏览会话模块，
  * 「记一次 + 结束进屏会话 + 打点」都在 [BrowseSession.onLayerLeft] 里。
  *
- * 为什么必须读**当下**档位：[view] 是不可变枚举，而切档位**不会**重建两档滚动状态（那两个 key 只有复位键）
- * ⇒ 捕值（把 `view` 捕进效应闭包）会去读**另一个容器**的索引（网格档进屏 → 切列表档 → 滚到 20 → 离场，
- * 记下的是 gridState 的 600），再经 `unclippedRestoredScrollIndex` 的「取较大者」抬成「未夹的值」
- * ⇒ 返回后从错位置恢复、还多发请求。[rememberUpdatedState] 读当下值才记 20。
+ * 档位用 [rememberUpdatedState] 读当下值：切档位不重建两档滚动状态，捕值会读到另一个容器的索引。
  *
  * 离场时点是事件时刻（既不经短帧，也不订阅滚动状态），因此首个可见项不会先被短帧夹过。
  */
+/** 当下档位的首个可见项索引：两档滚动状态只取当前档位那一份（网格按列数折算） */
+private fun currentScrollItemIndex(
+    listState: LazyListState,
+    gridState: LazyGridState,
+    view: ViewMode,
+): Int = restoredScrollItemIndex(
+    listIndex = listState.firstVisibleItemIndex,
+    gridIndex = gridState.firstVisibleItemIndex,
+    columns = view.columns,
+)
+
 @Composable
 internal fun BrowseScrollLeaveEffect(
     view: ViewMode,
@@ -34,12 +42,7 @@ internal fun BrowseScrollLeaveEffect(
     val viewNow by rememberUpdatedState(view)
     DisposableEffect(listState, gridState) {
         onDispose {
-            val indexOnLeave = restoredScrollItemIndex(
-                listIndex = listState.firstVisibleItemIndex,
-                gridIndex = gridState.firstVisibleItemIndex,
-                columns = viewNow.columns,
-            )
-            session.onLayerLeft(resetKey, indexOnLeave, viewNow.isGrid)
+            session.onLayerLeft(resetKey, currentScrollItemIndex(listState, gridState, viewNow), viewNow.isGrid)
         }
     }
 }
@@ -64,12 +67,7 @@ internal fun BrowseScrollOnStopEffect(
     DisposableEffect(lifecycleOwner, listState, gridState) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                val index = restoredScrollItemIndex(
-                    listIndex = listState.firstVisibleItemIndex,
-                    gridIndex = gridState.firstVisibleItemIndex,
-                    columns = viewNow.columns,
-                )
-                session.onStop(resetKey, index, viewNow.isGrid)
+                session.onStop(resetKey, currentScrollItemIndex(listState, gridState, viewNow), viewNow.isGrid)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

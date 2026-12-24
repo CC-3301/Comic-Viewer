@@ -1,5 +1,7 @@
 package com.cc3301.comicviewer.ui.session
 
+import com.cc3301.comicviewer.core.input.ClickAdmission
+import com.cc3301.comicviewer.core.input.ForegroundClickGate
 import com.cc3301.comicviewer.core.input.ReaderTapEffect
 import com.cc3301.comicviewer.core.reader.VolumeAction
 import com.cc3301.comicviewer.core.touch.TapIntent
@@ -235,6 +237,21 @@ internal class ReaderSession(
         port.onCrossBook(forward, port.neighborId(prev = !forward))
     }
 
+    // ---------- 手势准入 ----------
+
+    private val clickGate = ForegroundClickGate()
+
+    /** 一次按下算不算点击的准入判据：回前台屏蔽与底边系统手势带由会话持有 */
+    fun clickAdmission(bottomStripPx: Float): ClickAdmission =
+        ClickAdmission(foregroundAllowsClick = clickGate::allowsClick, bottomStripPx = bottomStripPx)
+
+    /**
+     * 单指平移斜率 = 触摸斜率 × 本系数（指针设备斜率比值，乘出来落在 1px 以内）：
+     * 鼠标没有误触，跟手即动；触摸用触摸斜率。
+     */
+    fun panSlop(touchSlopPx: Float, isMouse: Boolean): Float =
+        if (isMouse) touchSlopPx * MOUSE_PAN_SLOP_RATIO else touchSlopPx
+
     // ---------- 回前台位置量测 ----------
 
     private val focusProbe = ReaderFocusProbe()
@@ -245,13 +262,17 @@ internal class ReaderSession(
         latestPosition = position
     }
 
-    /** 窗口焦点变化：量测只在条漫模式启用 */
+    /** 窗口焦点变化：回前台点击屏蔽与（条漫模式）位置量测都在这里起算 */
     fun onWindowFocused(hasFocus: Boolean, measure: Boolean) {
+        if (hasFocus) clickGate.onWindowFocused()
         if (measure) focusProbe.onWindowFocused(hasFocus, latestPosition)
     }
 
     private companion object {
         /** 阅读中节流保存的时间窗：停顿后才落盘最新页 */
         const val PROGRESS_DEBOUNCE_MILLIS = 2000L
+
+        /** 鼠标单指平移斜率与触摸斜率的比值（Compose `ViewConfiguration.pointerSlop` 口径） */
+        const val MOUSE_PAN_SLOP_RATIO: Float = 0.125f / 18f
     }
 }

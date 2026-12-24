@@ -12,7 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
@@ -63,8 +62,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -77,9 +74,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
-import com.cc3301.comicviewer.core.input.ClickAdmission
-import com.cc3301.comicviewer.core.input.ForegroundClickGate
-import com.cc3301.comicviewer.core.input.PointerLedger
 import com.cc3301.comicviewer.core.input.WheelHandler
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
@@ -370,31 +364,6 @@ private const val CONTENT_FADE_MILLIS: Int = 150
  * 条漫一页可以比一屏高得多：内容锚在页顶才在任何页高下都留在可见范围里（失败页的「点此重试」因此点得到）。
  */
 private val PAGE_PLACEHOLDER_TOP_INSET = 28.dp
-
-/**
- * 本段指针的质心（容器本地 px）。自写而不用 Compose 的 `calculateCentroid`：那两个扩展挂在
- * `PointerEvent` 上、算的是**事件里所有按下指针**，而这里只要本段自己那几个（见调用点的 `ownIds`）。
- */
-private fun centroidOf(changes: List<PointerInputChange>): Offset {
-    var sum = Offset.Zero
-    changes.forEach { sum += it.position }
-    return sum / changes.size.toFloat()
-}
-
-/** 本段指针的「双指缩放幅度」= 质心到各指针的平均距离（与 Compose `calculateCentroidSize` 同一口径，只是只算本段的） */
-private fun centroidSizeOf(changes: List<PointerInputChange>, centroid: Offset): Float {
-    if (changes.size < 2) return 0f
-    var sum = 0f
-    changes.forEach { sum += (it.position - centroid).getDistance() }
-    return sum / changes.size
-}
-
-/**
- * 鼠标的单指平移斜率 = 触摸斜率 × 本系数。系数取 Compose `ViewConfiguration.pointerSlop` 里指针设备那条
- * 比值（`0.125.dp / 18.dp`，乘出来是 px，与设备 touchSlop 无关地落在 1px 以内）：
- * 鼠标没有误触，要求挪过手指级斜率（≈8dp）才跟手就是「拖不动」。
- */
-private const val MOUSE_PAN_SLOP_RATIO: Float = 0.125f / 18f
 
 /**
  * 首批窗口里**这一页**是不是还在等：只有入口页在这一段里走「空占位 + 主题背景色」。
@@ -1022,14 +991,12 @@ private fun ReaderSessionBody(
     var confirm by remember { mutableStateOf<CrossBookConfirm?>(null) }
 
     // 回前台点击屏蔽（spec §回前台点击屏蔽）：窗口重新获得焦点起算 300ms 内的点击一律丢弃。
-    // 判据在 `core/input/ForegroundClickGate`（时钟注入，单测锁定）；这里只把窗口焦点翻译成判据的起点。
+    // 判据在 `core/input/ForegroundClickGate`（时钟注入，单测锁定），由阅读会话在窗口焦点回调里起算。
     // 起点取**窗口焦点**而不是「是否从后台回来」：点通知、来电、弹窗关闭后回到前台都走同一次焦点回调。
-    val clickGate = remember { ForegroundClickGate() }
     val hostView = LocalView.current
     DisposableEffect(hostView) {
         val observer = hostView.viewTreeObserver
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-            if (hasFocus) clickGate.onWindowFocused()
             // 回前台位置量测只在条漫模式生效：单页没有位置锚点
             readerSession.onWindowFocused(hasFocus, measure = mode == ReadingMode.WEBTOON)
             // 条漫的所有滚动都在失焦时冻结（单页模式与浏览页不变）。位置在失焦这一刻同步取；
@@ -1221,68 +1188,17 @@ private fun ReaderSessionBody(
             viewportH = it.height.toFloat()
         }
         .pointerInput(host, bookId, viewportW, viewportH, bottomGestureStripPx) {
-            // 单击 / 双击：用 [detectReaderTapGestures] 替掉 `detectTapGestures` ——
-            // 它把双击等待窗口从平台默认的 300ms 钉到 150ms（见 [ReaderTapGesture]），
-            // 单击因此早 150ms 唤出菜单；「单击立即响应 + 双击第二下撤销」会让菜单在双击时闪一下，已否决。
-            detectReaderTapGestures(
-                // 点击准入：回前台屏蔽、底边系统手势带、双指同落、位移越斜率按固定顺序判完给结论
-                admission = ClickAdmission(
-                    foregroundAllowsClick = clickGate::allowsClick,
-                    bottomStripPx = bottomGestureStripPx,
-                ),
-                onEffect = { effect -> readerSession.onTapEffect(effect, sessionPort) },
-            )
+            readerTapInput(readerSession, sessionPort, bottomGestureStripPx)
         }
-        // 放大态的平移 + 双指缩放（spec 故事 33/34）：判定与落点都在 `core/reader/ZoomController`，
-        // 这里只做事件翻译与喂帧。读 `PointerEventPass.Initial` —— 抢在列表内建滚动（Main 阶段、最内层）之前消费，
-        // 拖动因此不会被列表吞掉（`transformable` 在 Main 阶段看到的是已被消费的 change，整段退出）。
         .pointerInput(host, bookId, viewportW, viewportH) {
-            awaitEachGesture {
-                val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
-                // 作用页与双击同一口径：指针位置所在的那一页，**手势期间锁定**（中途拖到邻页也不换手）
-                val page = pageIndexAt(down.position)
-                // 单指平移的斜率按输入源分流：鼠标用平台的指针设备斜率（跟手即动），触摸用触摸斜率
-                val slopPx = if (down.type == PointerType.Mouse) {
-                    viewConfiguration.touchSlop * MOUSE_PAN_SLOP_RATIO
-                } else {
-                    viewConfiguration.touchSlop
-                }
-                // 按下那一帧先喂进去：状态机以它为平移起点（否则「按下到第一次移动」这段短位移会算进斜率）
-                val consumed = zoom.onGestureFrame(
-                    gestureFrame(page, segmentStart = true, count = 1, pos = down.position, spanPx = 0f, slopPx = slopPx),
-                )
-                if (consumed) down.consume()
-                // 本段**自己的**指针（判定在 `core/input/PointerLedger.kt`）：触发本段的这一根 + 本段期间
-                // 新落下的那些。只认它们——别人（例如系统没认到松手而一直「按着」的鼠标）既不算进双指缩放，
-                // 也不拖住本段的结束；不这么收的话，一个卡住的指针会让本段永远结束不了，双指缩放与平移从此全部失效。
-                // 同一帧里一起落下的多指也算本段的（否则双指同落会被当成单指，双指缩放失效）
-                val ledger = PointerLedger()
-                ledger.start(currentEvent.toPointerFrame())
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val ownIds = ledger.advance(event.toPointerFrame())
-                    val own = event.changes.filter { it.id.value in ownIds }
-                    if (own.isEmpty()) {
-                        // 手势结束：状态机复位（放大态平移不做惯性）
-                        zoom.onGestureFrame(
-                            gestureFrame(page, segmentStart = false, count = 0, pos = Offset.Zero, spanPx = 0f, slopPx = slopPx),
-                        )
-                        return@awaitEachGesture
-                    }
-                    val centroid = centroidOf(own)
-                    val stepConsumed = zoom.onGestureFrame(
-                        gestureFrame(
-                            page,
-                            segmentStart = false,
-                            count = own.size,
-                            pos = centroid,
-                            spanPx = centroidSizeOf(own, centroid),
-                            slopPx = slopPx,
-                        ),
-                    )
-                    if (stepConsumed) own.forEach { it.consume() }
-                }
-            }
+            readerZoomPanInput(
+                session = readerSession,
+                zoom = zoom,
+                pageIndexAt = { pos -> pageIndexAt(pos) },
+                gestureFrame = { page, segmentStart, count, pos, spanPx, slopPx ->
+                    gestureFrame(page, segmentStart, count, pos, spanPx, slopPx)
+                },
+            )
         }
 
     // 视口变化（旋转/多窗口）后按新页框重新钳制已有放大状态：延到布局完成，否则读到的 pageBounds 还是旧尺寸
