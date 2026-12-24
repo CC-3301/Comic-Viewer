@@ -822,7 +822,7 @@ private fun restoreGrid(itemCount: () -> Int, state: LazyGridState, columns: Int
 }
 
 /** 捕值的写法（本文件的**反例**：只为证明上面那条断言真的能分辨两种写法而存在，不是生产形状；
- * 生产那条在 `BrowserScreen.kt` 的 [BrowseScrollLeaveEffect]） */
+ * 生产那条在 `BrowseScrollFeed.kt` 的 [BrowseScrollLeaveEffect]） */
 @Composable
 private fun captureIndexOnLeaveByValue(
     view: ViewMode,

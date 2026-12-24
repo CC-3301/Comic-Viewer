@@ -147,7 +147,7 @@ class BrowseFirstScreenTest {
 
     @Test
     fun `来源未就绪时不取数 也不动界面态`() = runBlocking<Unit> {
-        // 来源由 rememberConnectionSource 在 IO 上异步解析（首帧必为 null）：本模块不产能，
+        // 来源由浏览会话模块在 IO 上异步解析（首帧必为 null）：本模块不产能，
         // 来源没解析出来就什么都不做，界面因此走「加载中」（延迟 500ms 才现身）。
         val source = FakeSource(total = 3)
         val layer = Layer(loader(source = null))

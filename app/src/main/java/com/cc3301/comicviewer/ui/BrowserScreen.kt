@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,9 +44,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
@@ -56,7 +54,6 @@ import com.cc3301.comicviewer.core.sort.SortDirection
 import com.cc3301.comicviewer.core.source.BrowseEntry
 import com.cc3301.comicviewer.core.source.PerfTiming
 import com.cc3301.comicviewer.core.source.ReadingProgress
-import com.cc3301.comicviewer.core.source.SortMode
 import com.cc3301.comicviewer.core.source.Source
 import com.cc3301.comicviewer.core.source.SourceType
 import com.cc3301.comicviewer.core.source.progressForEntry
@@ -70,9 +67,9 @@ import com.cc3301.comicviewer.core.view.CoverPrefetch
 import com.cc3301.comicviewer.core.view.CoverPrefetchLedger
 import com.cc3301.comicviewer.core.view.InFlight
 import com.cc3301.comicviewer.core.view.CoverUriSource
-import com.cc3301.comicviewer.core.view.ViewMode
 import com.cc3301.comicviewer.core.view.gridCellMaxHeight
 import com.cc3301.comicviewer.core.view.gridCellWidth
+import com.cc3301.comicviewer.ui.session.BrowseSession
 import com.cc3301.comicviewer.ui.session.LocalOpenBookRequests
 import com.cc3301.comicviewer.ui.session.LocalSessionState
 import com.cc3301.comicviewer.ui.session.OpenBookRequests
@@ -83,7 +80,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** 列表档的封面列宽（宽度保持现值，只有高度随封面比例变化） */
 private val LIST_COVER_WIDTH = 56.dp
@@ -141,7 +137,7 @@ fun BrowserScreen(
     containerName: String?,
     onOpenDrawer: () -> Unit,
 ) {
-    // 会话状态与位置模块都从组合树取（提供点在 MainActivity）：本页只接线，不自己去取全局
+    // 会话状态、位置模块与解码模块都从组合树取（提供点在 MainActivity）：本页只接线，不自己去取全局
     val session = LocalSessionState.current
     val history = session.browseHistory
     // 浏览导航模块：回退栈、浏览路径、浏览历史与顶层落点只由它改（`ui/nav/BrowseNavigation.kt`）
@@ -152,45 +148,42 @@ fun BrowserScreen(
     // 返回上级那一次取数挂在本页的组合作用域上：本层一离开组合（已经弹回去了）它随之取消
     //（取消不是失败：不再多弹一次）
     val switchScope = rememberCoroutineScope()
-    // 重新枚举的计数（下拉更新触发，顶栏不再有刷新按钮）
-    var reloadTick by remember { mutableStateOf(0) }
-    // 下拉指示器：本次枚举（成功或失败）结束即复位
-    var refreshing by remember { mutableStateOf(false) }
-
-    // 本页来源按自身路由的 connId 解析（spec 故事 44）：会话全局来源可能已被别的连接
-    // 改写（打开别的书会切会话），跨来源页面若读全局来源，回退回来的浏览页会按别的库渲染。
-    // 连接查询、会话级实例复用与「连接被删即退栈」都在 [rememberConnectionSource] 里。
-    val connectionSource = rememberConnectionSource(nav, connId, reloadTick)
-    val connection = connectionSource.connection
-    val source = connectionSource.source
-    val sourceError = connectionSource.error
-    // 会话槽位里**已解析**的来源：同步可用，不必跟 [connectionSource] 的异步解析一起等；
+    // 浏览会话模块：来源解析、路径菜单取数、下拉刷新、开书请求登记与滚动位置编排都在它里面。
+    // 本页只把连接表与滚动读数喂进去、把点击与刷新事件转进去，再读它的状态渲染。
+    // 模块不依赖 Compose：每次状态变化经 onChanged 把修订号 +1，下面读一次即订阅这一帧重组。
+    val browseRevision = remember { mutableIntStateOf(0) }
+    val browse = remember(connId, containerId) {
+        BrowseSession(
+            session = session,
+            connId = connId,
+            containerId = containerId,
+            position = position,
+            observeConnections = { ServiceLocator.db.connectionDao().observeAll() },
+            onConnectionVanished = { nav.popBackStack() },
+            onChanged = { browseRevision.intValue++ },
+        )
+    }
+    val browseTick = browseRevision.intValue
+    LaunchedEffect(browse) { browse.start(this) }
+    DisposableEffect(browse) { onDispose { browse.close() } }
+    val connection = browse.connection
+    val source = browse.source
+    val sourceError = browse.sourceError
+    // 会话槽位里**已解析**的来源：同步可用，不必跟异步解析一起等；
     // 它只用来在来源还在解析时先渲染（标题 / 路径菜单）；**冷启动（进程重启）**时槽位为空，
     // 那时界面先等来源解析完，再真列一次目录拿新列表（本页不拿旧列表上屏）。
-    val sessionSource = remember(connId, reloadTick) { session.browsingSourceIfResolved(connId) }
-
-    // 路径菜单要列的一级目录（spec 故事 55）：**所有**一级目录，不是只有当前路径上那一条。
-    // 同步读会话内缓存（文件源进连接必经根层、快照与排序方式无关 ⇒ 恒命中；Komga 的四入口零网络），
-    // 没有才取一次；取不到就不给菜单入口（标题不可点），下拉更新时再试。
-    var rootEntries by remember(connId, reloadTick) { mutableStateOf<List<BrowseEntry>?>(null) }
-    val menuSource = source ?: sessionSource
-    LaunchedEffect(menuSource, reloadTick) {
-        val src = menuSource ?: return@LaunchedEffect
-        rootEntries = src.cachedRootListing()
-            // 取数走 IO：文件源的这一跳最终就是列目录（阻塞的 `children()`），
-            // 在组合线程上会抛 NetworkOnMainThreadException（与其它来源调用点同口径）
-            ?: catchingNonCancellation { withContext(Dispatchers.IO) { src.rootListing(SortMode.NAME) } }.getOrNull()
-    }
-    // 起点层：只给身份（零取数）——菜单据此认出「哪一项就是起点层」、并把它钉成链底
-    val startLayerId = menuSource?.startLayer()
+    // 重新枚举的计数（下拉更新触发，顶栏不再有刷新按钮）与下拉指示器都在浏览会话模块里
+    val reloadTick = browse.reloadTick
+    val refreshing = browse.refreshing
+    val sessionSource = remember(connId, reloadTick, browseTick) { browse.sessionSource }
     // 菜单项：根层条目还没到手（首次取数中 / 取失败）时留空 ⇒ 标题不挂点击——
     // 菜单里只剩「/」一项看着像坏了
-    val jumpTargets = rootEntries
+    val jumpTargets = browse.rootEntries
         ?.let {
             browseJumpTargets(
                 chain = browserNav.path(),
                 rootListing = it,
-                startLayerId = startLayerId,
+                startLayerId = browse.startLayerId,
                 // 起点层那一屏的标题沿用连接名（与进连接时的落位同一口径）
                 connectionName = connection?.displayName,
             )
@@ -266,31 +259,12 @@ fun BrowserScreen(
     // 进度批量映射：bookId → ReadingProgress；与柜内同一份取值通路（[rememberProgressByBook]）
     val progressMap = rememberProgressByBook()
 
-    // 下拉更新：走唯一失效入口 [applyPullToRefresh]——清封面字节缓存（列表那一半交给「每次真列一次 + 增量比对」，
-    // 不动列表快照）→ 重新取数 → 可见行重取封面（重取键见下面的 coverPlan；把「清什么 + 谁下游 + 什么顺序」
-    // 收进那一个函数，这里不再自己拼两步）。不是纯动画：能力与原刷新按钮完全一致。
-    fun refresh() {
-        applyPullToRefresh(source ?: sessionSource, containerId) { reloadTick++ }
-        refreshing = true
-    }
-
-    // 本屏的**层键**（连接 + 容器）：位置模块的六个入口都按它认层。
-    val scrollLayer = remember(connId, containerId) { BrowseScrollLayer(connId, containerId) }
+    // 下拉更新与位置模块的六个入口都在浏览会话模块里：
+    // 界面这里只剩下拉手势、滚动读数与「落到哪一份容器」的转发。
     val density = LocalDensity.current.density
 
-    // ---------- 位置模块的六个入口 ----------
-    // 入口 ① **进屏（组合期）**：问「上次停在第几条 / 落位带多少偏移」。
-    // 初值放在组合期给，是为了不再「先组在 0、取够页后再 `requestScrollToItem` 跳过去」（设备读数里
-    // `browseRestore phase=read` 那一刻 `now=0` 就是前一半）；算式（含首帧短时先夹）与两半理由见
-    // [BrowseScrollPosition.enter] / [initialScrollItemIndex]，落位偏移（吃掉网格档顶部那段内容留白）
-    // 由 `landing.offsetPx(档位, 密度)` 给——留白口径收在 [browseTopContentPadding] 一处。
-    // 首帧那份列表就是本次取数落地的结果（本屏不拿旧列表当首帧），
-    // 因此这里读到的长度在落屏前恒为 0，恢复位置由首屏链取够后放回。
-    val landing = position.enter(
-        layer = scrollLayer,
-        resetKey = scrollResetKey,
-        firstFrameItemCount = pager.entries.size,
-    )
+    // 入口 ①（组合期进屏）：初值交回给两档滚动状态（算式与理由在 BrowseScrollPosition.enter 的 KDoc）。
+    val landing = browse.beginLayer(scrollResetKey, pager.entries.size)
 
     // 两档各自的滚动状态：下拉只在"停在顶部"时接管（其余情况整段交回常规滚动）。
     // 用 rememberSaveable（与原来 rememberLazyListState/rememberLazyGridState 同一份 saver 语义）
@@ -334,37 +308,17 @@ fun BrowserScreen(
         columns = viewNow.columns,
     )
 
-    // 入口 ② **离开**（离屏写点）：档位与取值口径、以及「记一次 + 结束进屏会话」两步全在
-    // [BrowseScrollLeaveEffect] 里（生产只此一处接线，用例与它组合同一个它）；这里只剩打点。
-    // 那两步都留给能被用例组合的接缝：写在这段 lambda 体里时用例看不见它们（删掉任一句全部用例照绿，
-    // 行为却静默退回「进屏会话永不作废」）。切后台那个写点（下面的 `ON_STOP`）只记一次、不结束会话
-    //——那一屏没有被拆掉。
+    // 入口 ②（离屏写点）与入口 ②′（切后台 / 被阅读页盖住）：界面只负责取当下读数（走测量接线），
+    // 「记一次 / 结束进屏会话 / 打点」这三步的先后与判据在 BrowseSession 里。
     BrowseScrollLeaveEffect(
         view = view,
         listState = listState,
         gridState = gridState,
-        position = position,
-        layer = scrollLayer,
+        session = browse,
         resetKey = scrollResetKey,
-    ) { indexOnLeave ->
-        // 取数打点：把「离场那一刻记下的」也打出来——只有这一行能把「位置在离场时就已经没了」
-        // 与「保存 / 交回这一段丢的」分开（判读与字段口径见 `browseRestoreLeaveLine` 的 KDoc）。
-        // 档位读**当下**那一份（与 [BrowseScrollLeaveEffect] 同一个理由）。
-        PerfTiming.log { browseRestoreLeaveLine(containerId, indexOnLeave, viewNow.isGrid) }
-    }
-
-    // 切后台（生命周期 ON_STOP；被阅读页整屏盖住时也是这一条）再写一次「当前层 + 当前位置」：没有 onDispose 的退出路径（后台被系统回收 /
-    // 被划掉后 force-stop / 闪退）靠它——那时盘上还是进屏位置，「重启停在**上次的位置**」就不成立。
-    // 写的是两档滚动状态的**当下**读数（用户最后看到的位置）；不订阅滚动、也不每滚一下写一次。
-    // **与离屏写点同一条路**（同一个入口）：先过丢态判据、再落生效值——直接落裸读数会让
-    //「系统夹索引不写」那条判据被整条绕开（恢复链放回之前按 HOME：被夹小的读数会覆盖记录）。
-    // 这一路**只落盘**：切后台 / 被阅读页盖住都没有拆掉这一屏，进屏会话照旧活着（回前台再组合时不会再问一次启动落地）。
-    // 观察者接线与「读当下读数 + 调 `leave`」那一步都收在 [BrowseScrollOnStopEffect] 里（生产只此一处
-    // 接线，用例与它组合同一个它）：写在这段 lambda 体里时用例看不见那句 `leave`（删掉它全部用例照绿，
-    // 「切后台被系统杀掉后重启停在原地」却静默失效）。
+    )
     BrowseScrollOnStopEffect(
-        position = position,
-        layer = scrollLayer,
+        session = browse,
         resetKey = scrollResetKey,
         listState = listState,
         gridState = gridState,
@@ -377,46 +331,22 @@ fun BrowserScreen(
         // 下拉更新 / 重试（`reloadTick` 换代）**不吃**离开时那个值：用户可能已经滚到别处
         //（在顶部下拉更新就要回到顶部，见 `BrowseFirstScreenTest` 的同名用例），代次 0 = 这一屏重建后的首次取数。
         // 这一问顺带把「此刻所处的那一层 + 该层的位置」写进那份一次性落盘记录（没有离场回调的退出也要能恢复）。
-        val landingNow = position.enterFirstScreen(
-            layer = scrollLayer,
+        // 首屏链（进屏基准 → 取数 → 放回目标 → 标记已放回 → 复位下拉指示器）整条在浏览会话模块里，
+        // 这里只把「当下索引」与「落到哪一份容器」交进去。
+        browse.loadFirstScreen(
+            pager = pager,
             resetKey = scrollResetKey,
-            firstFrameItemCount = pager.entries.size,
-            readNow = currentScrollItemIndex(),
-            reloadTick = reloadTick,
+            currentIndex = ::currentScrollItemIndex,
+            isGridNow = { viewNow.isGrid },
+            density = density,
+            place = { target, offsetPx, isGrid ->
+                if (isGrid) {
+                    gridState.requestScrollToItem(target, offsetPx)
+                } else {
+                    listState.requestScrollToItem(target, offsetPx)
+                }
+            },
         )
-        // 首屏链（单段取数 → 截断提示 → 放回目标）整体交给本层取数模块：时序不变量与全部判据都在那边
-        //（顺序约束只有把整条链跑完才测得到），本处只交「当下索引」这一读，并把交回的滚动目标落到容器上、
-        // 按交回的判据标记「位置已放回」。
-        val result = pager.loadFirstScreen(
-            generation = reloadTick,
-            restoredIndex = landingNow.restoredIndexHolder,
-            restoredIndexNow = landingNow.restoredIndexNow,
-            currentItemIndex = currentScrollItemIndex(),
-        ) ?: return@LaunchedEffect
-        // 交回的目标非 null = 这一次要放回位置（判据「该不该放、放到哪」在取数模块里）。
-        result.scrollTarget?.let { target ->
-            // 档位也读**当下**那一份（同一条过期捕获）：取数在飞的时候用户可以切档位，
-            // 捕创建效应那一刻的档位会把位置请求到另一个容器上。
-            // 落位同样要吃掉顶部内容留白（与初值同一个口径，[browseTopContentPadding]）：只给索引
-            // 会把那一项落在留白之下（上面初值那段注；网格档差 12dp）。
-            val offsetPx = landingNow.placementOffsetPx(
-                targetIndex = target,
-                isGrid = viewNow.isGrid,
-                density = density,
-            )
-            if (viewNow.isGrid) {
-                gridState.requestScrollToItem(target, offsetPx)
-            } else {
-                listState.requestScrollToItem(target, offsetPx)
-            }
-        }
-        // 入口 ④ **位置已放回**：本屏从此不再拒写——放回之后用户滚到哪就是哪。
-        // 时点是**请求**而不是落地（`requestScrollToItem` 非挂起，落地在下一帧测量时）。
-        // 「这一次要不要标记」的判据也在取数模块里（`markPlaced`）：没请求放回的那一路不得标记，
-        // 标了就等于把「进屏那一下的残留读数」当成用户的位置（判据与理由见 `BrowseScrollPosition.placed`）。
-        if (result.markPlaced) position.placed(scrollLayer, scrollResetKey)
-        // 取数结束（成功或失败）都复位下拉指示器：失败时页面上有内联重试，指示器不该一直转
-        refreshing = false
     }
     // 快速定位滑条要读的滚动状态：两档各一条扩展函数构造同一个适配器（滚动状态随复位键重建，适配跟着重建）
     // 分母（二选一取「已加载条数」）：按需加载的层里滑条只表示**已加载范围内**的位置，
@@ -475,22 +405,16 @@ fun BrowserScreen(
     // 取不到就没人用），不会把 A 的句柄交给 B。
     // 开书请求的登记（会话级一份，见 `ui/session/OpenBookRequests.kt`）：本页这条与三条 AppNav 入口同一套
     val openBookRequests = LocalOpenBookRequests.current
-    // 本页一次点击的登记（effect 的键就是它）：连点同一本也各领一条 ⇒ effect 重跑一次，
-    // 净结果同样是一次导航（前一条已过期，为假就不导航）
-    var pendingOpen by remember { mutableStateOf<BrowseOpenRequest?>(null) }
-    // 组合存活标志（守卫）：取消已经拦不住那次导航（它发生在点击那一刻），这一道防的是「点了又被顶替/已离开这一屏」
-    // 时那一次「还算不算数」——不算数就不导航。
-    var openRequestAlive by remember { mutableStateOf(true) }
-    DisposableEffect(Unit) { onDispose { openRequestAlive = false } }
-    // 点书只登记「这次请求 + 要开哪本」（条目点击路径调用）：导航在下面的那一个动作里
+    // 本页一次点击的登记在浏览会话模块里（连点同一本也各领一条 ⇒ effect 重跑一次）；
+    // 组合存活标志也由模块持有（离开组合即失效）。这里只把「哪一本被点了」转给模块、把待开请求交给开书入口。
     val beginBookOpen: (BrowseEntry) -> Unit = { entry ->
-        pendingOpen = browseOpenRequest(openBookRequests, nav, { openRequestAlive }, entry.id)
+        browse.beginBookOpen(entry, nav, openBookRequests)
     }
     // 容器点击不再需要页面级协程作用域：导航本身是同步的（不再预置任何缓存）。
     // 开书入口：接线收在 [OpenBookEntry] 里（四条入口共用），本页只交「哪本书 + 自己那条判据」。
     val openBook = rememberOpenBookEntry()
-    LaunchedEffect(pendingOpen) {
-        val pending = pendingOpen ?: return@LaunchedEffect
+    LaunchedEffect(browse.pendingOpen) {
+        val pending = browse.pendingOpen ?: return@LaunchedEffect
         openBook.open(
             target = OpenBookTarget(
                 // 键是**连接 id + 书 id**——书 id 只在对应连接内有效，只按书 id 认主会把本连接的前置换给别的连接的同 id 书
@@ -500,7 +424,7 @@ fun BrowserScreen(
             ),
             guard = pending.guard,
             enterReader = {
-                pendingOpen = null
+                browse.clearPendingOpen()
                 nav.navigate(Routes.reader(pending.bookId))
             },
         )
@@ -594,7 +518,7 @@ fun BrowserScreen(
                         onSelect = { target ->
                             if (target.isCurrentLayer) {
                                 // 目标就是当前层：只刷新这一层（导航会压出内容相同的一层，返回看起来没反应）
-                                reloadTick++
+                                browse.retry()
                             } else {
                                 browserNav.enter(
                                     location = target.location,
@@ -631,7 +555,7 @@ fun BrowserScreen(
                         DelayedLoadingText()
                     } else {
                         Text("加载失败：" + sourceError)
-                        TextButton(onClick = { reloadTick++ }) { Text("重试") }
+                        TextButton(onClick = { browse.retry() }) { Text("重试") }
                     }
                 }
             }
@@ -643,7 +567,7 @@ fun BrowserScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { reloadTick++ }) { Text("重试") }
+                    TextButton(onClick = { browse.retry() }) { Text("重试") }
                 }
             }
             list == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -758,7 +682,7 @@ fun BrowserScreen(
                 PullToRefreshArea(
                     atTop = { if (view.isGrid) gridState.isAtTop else listState.isAtTop },
                     refreshing = refreshing,
-                    onRefresh = ::refresh,
+                    onRefresh = { browse.refresh() },
                     // Scaffold 内容 inset 收在这里（外层的 Box 不再收横向 inset，滑条才能以**屏幕**右缘为基准）
                     modifier = Modifier
                         .fillMaxSize()
@@ -1166,108 +1090,6 @@ internal fun BrowserGridCell(
             )
         },
     )
-}
-
-/**
- * 离屏写点（`onDispose`）的接线：**生产只有这一处**（[BrowserScreen] 调的它就是它），用例与它组合同一个它
- * ⇒ 「生产接线写错就会红」。
- *
- * 入口 ② 的两步都在这里，**不留**在 [BrowserScreen] 的 lambda 体里：
- * - 前半步 [BrowseScrollPosition.leave]：把**离场那一刻**的索引记一次（含「现在在哪一层」）；
- * - 后半步 [BrowseScrollPosition.endEntrySession]：这一屏被拆掉 ⇒ 结束该层的**进屏会话**（再进来是新的一屏，
- *   要重新问一次启动落地——「离开落地层、再从上一级进来 ⇒ 回顶部」靠的就是这一下）。
- *
- * 为什么要收在这个接缝里：只把「算出索引」暴露给用例时，两句模块调用都在测试看不见的地方——删掉任一句全部用例照绿，
- * 而行为静默退回「进屏会话永不作废」（那个失效形态的用例全在模块层，测不到接线）。因此 [onLeave] 只留给打点。
- *
- * 为什么必须读**当下**档位：[view] 是不可变枚举，而切档位**不会**重建两档滚动状态（那两个 key 只有复位键）
- * ⇒ 捕值（把 `view` 捕进效应闭包）会去读**另一个容器**的索引（网格档进屏 → 切列表档 → 滚到 20 → 离场，
- * 记下的是 gridState 的 600），再经 [unclippedRestoredScrollIndex] 的「取较大者」抬成「未夹的值」
- * ⇒ 返回后从错位置恢复、还多发请求。[rememberUpdatedState] 读当下值才记 20
- *（用例 `离屏记下的索引按当下档位算 生产接线写错就会红` 钉这一条）。
- *
- * 时点是**离场那一刻**（事件时刻：既不经短帧，也不订阅滚动状态），因此首个可见项不会先被短帧夹过；
- * 那一下正是恢复位置的依据（见 [unclippedRestoredScrollIndex]）。
- *
- * @param position 位置模块（生产传 `LocalBrowseScrollPosition` 那份）：两步都由它做，调用方不代它算
- * @param layer 本屏的层键（生产传 `BrowserScreen` 的 `scrollLayer`）：`leave` 与 `endEntrySession` 都按它认层
- * @param resetKey 本屏的复位代次（生产传 `scrollResetKey`）：`leave` 按它认「这一代次的位置记录」
- * @param onLeave 离场那一刻算出的索引：**只留给打点**（写位置与结束会话已在上面两步里做完）
- */
-@Composable
-internal fun BrowseScrollLeaveEffect(
-    view: ViewMode,
-    listState: LazyListState,
-    gridState: LazyGridState,
-    position: BrowseScrollPosition,
-    layer: BrowseScrollLayer,
-    resetKey: BrowseScrollResetKey,
-    onLeave: (Int) -> Unit,
-) {
-    val viewNow by rememberUpdatedState(view)
-    DisposableEffect(listState, gridState) {
-        onDispose {
-            val indexOnLeave = restoredScrollItemIndex(
-                listIndex = listState.firstVisibleItemIndex,
-                gridIndex = gridState.firstVisibleItemIndex,
-                columns = viewNow.columns,
-            )
-            position.leave(layer, resetKey, indexOnLeave)
-            position.endEntrySession(layer)
-            onLeave(indexOnLeave)
-        }
-    }
-}
-
-/**
- * 切后台 / 被阅读页整屏盖住（生命周期 `ON_STOP`）写点的唯一接缝：观察者接线留在这里，`ON_STOP` 那一步（取**当下**读数 + 调
- * [BrowseScrollPosition.leave]）都在接缝里——用例拿真实生命周期 owner 派发 `ON_STOP`
- * 就能看到这一步（写在 `BrowserScreen` 的 lambda 体里时用例看不见：删掉那句 `leave` 全部用例照绿，
- * 而「后台被系统杀掉后重启停在原地」静默失效）。
- *
- * 读数与效果键同 [BrowseScrollLeaveEffect] 同一口径：两份滚动状态直接进闭包、也进效果键——换代重建状态时
- * 观察者必然重登记、闭包必然拿着新状态（键里带它们的理由见函数体）。
- *
- * 与离屏那条接缝的区别正相反：这里**只**记一次、**不**结束进屏会话——切后台 / 被盖住没有拆掉这一屏（见
- * [BrowseScrollPosition.leave]）；结束会话那一步只在 [BrowseScrollLeaveEffect]（真离屏）。
- *
- * @param listState 列表档滚动状态：`ON_STOP` 那一刻从中取当下项索引（列表档）
- * @param gridState 网格档滚动状态：同上（网格档）
- * @param view 当前视图档位：决定读哪一份状态与打点行的 `mode` 字段
- */
-@Composable
-internal fun BrowseScrollOnStopEffect(
-    position: BrowseScrollPosition,
-    layer: BrowseScrollLayer,
-    resetKey: BrowseScrollResetKey,
-    listState: LazyListState,
-    gridState: LazyGridState,
-    view: ViewMode,
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val viewNow by rememberUpdatedState(view)
-    // 读数直接闭包捕获**当下那两份状态**（与离屏写点 [BrowseScrollLeaveEffect] 同一取数口径）：
-    // 两份状态只随复位键重建 ⇒ 效果键含它们时，换代那一刻观察者必然重登记、闭包必然拿着新状态。
-    // 经 lambda 间接取值时没有这道保证：换代后仍读到旧状态的读数，而新代次的进屏基准是 0，
-    // 旧位置反而被判成「用户动过」写进新代次记录——重启就落回换排序前的位置。
-    // 效果键不含 [resetKey] 而含两份状态：两份状态只随复位键重建，换代必然重登记，闭包里的
-    // `resetKey` 因此必然是当下那一代（若状态重建而观察者不重登记，闭包拿旧状态读数 + 旧代次组键，
-    // 旧位置会被当成用户位置写进新代次记录——重启就落回换排序前的位置）。
-    DisposableEffect(lifecycleOwner, listState, gridState) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                val index = restoredScrollItemIndex(
-                    listIndex = listState.firstVisibleItemIndex,
-                    gridIndex = gridState.firstVisibleItemIndex,
-                    columns = viewNow.columns,
-                )
-                position.leave(layer, resetKey, index)
-                PerfTiming.log { browseRestoreStopLine(layer.containerId, index, viewNow.isGrid) }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 }
 
 /**
