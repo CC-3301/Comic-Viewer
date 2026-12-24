@@ -10,6 +10,27 @@ import com.cc3301.comicviewer.core.view.PagePrefetch
 import com.cc3301.comicviewer.core.view.PagePrefetchLedger
 import com.cc3301.comicviewer.core.view.ReaderFocusProbe
 import com.cc3301.comicviewer.core.view.ReaderViewportPosition
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
+import com.cc3301.comicviewer.core.input.ClickVerdict
+import com.cc3301.comicviewer.core.input.PointerFrame
+import com.cc3301.comicviewer.core.input.PointerLedger
+import com.cc3301.comicviewer.core.input.ReaderTapGestureState
+import com.cc3301.comicviewer.core.input.doubleTapMinIntervalMillis
+import com.cc3301.comicviewer.core.reader.ZoomController
+import com.cc3301.comicviewer.core.reader.ZoomFrame
+import com.cc3301.comicviewer.core.reader.ZoomGeometry
+import com.cc3301.comicviewer.core.reader.ZoomState
+import com.cc3301.comicviewer.ui.ReaderTapGesture
+import com.cc3301.comicviewer.ui.awaitFreshPointerDown
+import com.cc3301.comicviewer.ui.toPointerFrame
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -24,8 +45,9 @@ import java.util.concurrent.ConcurrentHashMap
  * 阅读会话：一次打开的书里与页面渲染无关的行为——条漫预取调度、阅读进度回写、
  * 点击/按键/滚轮的阅读动作与跨书确认去重、回前台位置量测。
  *
- * 界面只负责喂入窗口设置、当前页、事件与测量帧；「取消谁、何时写、谁先谁后」的规则都在这里。
- * 模块不依赖 Compose，规则可以直接在接口上测。
+ * 界面只负责挂载手势输入、喂入窗口设置、位置与焦点事件、渲染状态；
+ * 「取消谁、何时写、谁先谁后、消费与否」的规则都在这里。
+ * 手势的 Compose 指针事件循环也由本类持有（界面只把 PointerInputScope 交进来），其余规则不依赖 Compose。
  */
 internal interface ReaderSessionPort {
     /** 这一方向还能翻一页吗 */
@@ -46,8 +68,11 @@ internal interface ReaderSessionPort {
     /** 跨书请求的结果：[targetBookId] 为 null 表示没有邻书，否则为可请求确认的目标 */
     fun onCrossBook(forward: Boolean, targetBookId: String?)
 
-    /** 双击放大：作用页由会话按落点选定，界面按该页几何放大 */
-    fun zoomAt(page: Int, x: Float, y: Float)
+    /** 某页此刻的放大几何（视口与页显示矩形）：界面喂测量帧 */
+    fun zoomGeometry(page: Int): ZoomGeometry
+
+    /** 双击放大的目标比例（读当下设置） */
+    fun doubleTapScale(): Float
 
     /** 落点所在页（在屏页里按页框命中） */
     fun pageAt(x: Float, y: Float): Int
@@ -63,7 +88,13 @@ internal class ReaderSession(
     private val progressScope: CoroutineScope,
     /** 预取取数与解码跑在这里；生产用 IO，测试可换成受控调度器 */
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** 放大过渡的渲染节拍（单调纳秒）：生产交给组合的帧时钟，测试可挂起不推进 */
+    frameClock: suspend () -> Long = { 0L },
+    /** 某页放大状态变化：界面据此重画 */
+    onZoomState: (Int, ZoomState) -> Unit = { _, _ -> },
 ) {
+    private val zoom = ZoomController(scope = scope, frameClock = frameClock, onState = onZoomState)
+
     // ---------- 条漫预取 ----------
 
     private val prefetchLedger = PagePrefetchLedger()
@@ -202,7 +233,10 @@ internal class ReaderSession(
     /** 点按识别器给出的效果：双击放大、单击按三区分派；其余信号不在这里落动作 */
     fun onTapEffect(effect: ReaderTapEffect, port: ReaderSessionPort) {
         when (effect) {
-            is ReaderTapEffect.DoubleTap -> port.zoomAt(port.pageAt(effect.x, effect.y), effect.x, effect.y)
+            is ReaderTapEffect.DoubleTap -> {
+                val page = port.pageAt(effect.x, effect.y)
+                zoom.onDoubleTap(port.zoomGeometry(page), effect.x, effect.y, port.doubleTapScale())
+            }
             is ReaderTapEffect.SingleTap -> onTapIntent(tapIntentAt(effect.x, port.viewportWidth()), port)
             else -> Unit
         }
@@ -268,6 +302,119 @@ internal class ReaderSession(
         if (measure) focusProbe.onWindowFocused(hasFocus, latestPosition)
     }
 
+    // ---------- 手势事件循环（界面只把 PointerInputScope 交进来） ----------
+
+    /** 视口变了（旋转/多窗口）：按新页框重新钳制已有放大状态；几何按页现取 */
+    fun onViewportChanged(geometryOf: (Int) -> ZoomGeometry) {
+        zoom.onViewportChanged(geometryOf)
+    }
+
+    /**
+     * 单击 / 双击（spec 故事 26/36）：准入、时间口径与效果判定都在本类；
+     * 双击窗口见 [ReaderTapGesture.DOUBLE_TAP_WINDOW_MILLIS]，指针事件只在这里翻译。
+     */
+    internal suspend fun runTapInput(scope: PointerInputScope, port: ReaderSessionPort, bottomStripPx: Float) {
+        val admission = clickAdmission(bottomStripPx)
+        with(scope) {
+            val tapSlopPx = viewConfiguration.touchSlop
+            val platformMinIntervalMillis = viewConfiguration.doubleTapMinTimeMillis
+            val heightPx = size.height.toFloat()
+
+            fun apply(effect: ReaderTapEffect) {
+                when (effect) {
+                    is ReaderTapEffect.SingleTap, is ReaderTapEffect.DoubleTap -> onTapEffect(effect, port)
+                    ReaderTapEffect.None, ReaderTapEffect.SecondDownAccepted, ReaderTapEffect.WaitForAnotherDown -> Unit
+                }
+            }
+
+            awaitEachGesture {
+                val down = awaitFreshPointerDown()
+                val startFrame = currentEvent.toPointerFrame()
+                val verdict = admission.atDown(
+                    y = down.position.y,
+                    heightPx = heightPx,
+                    multiDown = startFrame.multiDown,
+                )
+                // 回前台屏蔽、底边系统手势带：这一段不归点按通道，按下也不消费
+                if (verdict == ClickVerdict.ForegroundGate || verdict == ClickVerdict.BottomGestureStrip) {
+                    return@awaitEachGesture
+                }
+                down.consume()
+                if (verdict != ClickVerdict.Admitted) return@awaitEachGesture
+                val ledger = PointerLedger()
+                ledger.start(startFrame)
+                val gesture = ReaderTapGestureState(
+                    doubleTapWindowMillis = ReaderTapGesture.DOUBLE_TAP_WINDOW_MILLIS,
+                    doubleTapMinIntervalMillis = doubleTapMinIntervalMillis(
+                        fromMouse = down.type == PointerType.Mouse,
+                        touchMinIntervalMillis = platformMinIntervalMillis,
+                        mouseMinIntervalMillis = ReaderTapGesture.MOUSE_DOUBLE_TAP_MIN_INTERVAL_MILLIS,
+                    ),
+                )
+                apply(gesture.onDown())
+                val firstUp = awaitTapUp(admission, ledger, down.id, down.position, tapSlopPx)
+                if (firstUp == null) {
+                    apply(gesture.onCancel())
+                    return@awaitEachGesture
+                }
+                firstUp.consume()
+                apply(gesture.onFirstUp(firstUp.position.x, firstUp.position.y, firstUp.uptimeMillis))
+                val secondDown = awaitSecondDown(gesture) { apply(it) } ?: return@awaitEachGesture
+                ledger.start(secondDown.frame)
+                val secondUp = awaitTapUp(admission, ledger, secondDown.change.id, secondDown.change.position, tapSlopPx)
+                if (secondUp == null) {
+                    apply(gesture.onCancel())
+                } else {
+                    secondUp.consume()
+                    apply(gesture.onSecondUp(secondUp.position.x, secondUp.position.y))
+                }
+            }
+        }
+    }
+
+    /**
+     * 放大态的平移 + 双指缩放（spec 故事 33/34）：消费与否由 [ZoomController] 的判定给出，
+     * 这里只把指针帧喂进去，并按结论消费。读 `PointerEventPass.Initial` 抢在列表内建滚动之前。
+     */
+    internal suspend fun runZoomPanInput(scope: PointerInputScope, port: ReaderSessionPort, pageAt: (Float, Float) -> Int) {
+        with(scope) {
+            awaitEachGesture {
+                val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
+                val page = pageAt(down.position.x, down.position.y)
+                val slopPx = panSlop(viewConfiguration.touchSlop, isMouse = down.type == PointerType.Mouse)
+                val consumed = zoom.onGestureFrame(zoomFrame(port, page, true, 1, down.position, 0f, slopPx))
+                if (consumed) down.consume()
+                val ledger = PointerLedger()
+                ledger.start(currentEvent.toPointerFrame())
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val ownIds = ledger.advance(event.toPointerFrame())
+                    val own = event.changes.filter { it.id.value in ownIds }
+                    if (own.isEmpty()) {
+                        zoom.onGestureFrame(zoomFrame(port, page, false, 0, Offset.Zero, 0f, slopPx))
+                        return@awaitEachGesture
+                    }
+                    val centroid = centroidOf(own)
+                    val stepConsumed = zoom.onGestureFrame(
+                        zoomFrame(port, page, false, own.size, centroid, centroidSizeOf(own, centroid), slopPx),
+                    )
+                    if (stepConsumed) own.forEach { it.consume() }
+                }
+            }
+        }
+    }
+
+    private fun zoomFrame(port: ReaderSessionPort, page: Int, segmentStart: Boolean, count: Int, pos: Offset, spanPx: Float, slopPx: Float): ZoomFrame =
+        ZoomFrame(
+            geometry = port.zoomGeometry(page),
+            segmentStart = segmentStart,
+            pointerCount = count,
+            centroidX = pos.x,
+            centroidY = pos.y,
+            spanPx = spanPx,
+            panSlopPx = slopPx,
+        )
+
     private companion object {
         /** 阅读中节流保存的时间窗：停顿后才落盘最新页 */
         const val PROGRESS_DEBOUNCE_MILLIS = 2000L
@@ -275,4 +422,85 @@ internal class ReaderSession(
         /** 鼠标单指平移斜率与触摸斜率的比值（Compose `ViewConfiguration.pointerSlop` 口径） */
         const val MOUSE_PAN_SLOP_RATIO: Float = 0.125f / 18f
     }
+}
+
+/**
+ * 等这一次按下抬起。返回 null = 本次点按被别的手势接管：本段期间新落下的第二指，或位移越过点击容差。
+ * 下层手势消费了事件、或按下那一刻就已经按着别的指针，都不算接管。
+ */
+private suspend fun AwaitPointerEventScope.awaitTapUp(
+    admission: ClickAdmission,
+    ledger: PointerLedger,
+    pointerId: PointerId,
+    downPosition: Offset,
+    slopPx: Float,
+): PointerInputChange? {
+    while (true) {
+        val event = awaitPointerEvent()
+        val frame = event.toPointerFrame()
+        val own = ledger.advance(frame)
+        val change = event.changes.firstOrNull { it.id == pointerId } ?: return null
+        if (pointerId.value !in own) return change
+        val verdict = admission.whileHeld(
+            x = change.position.x,
+            y = change.position.y,
+            downX = downPosition.x,
+            downY = downPosition.y,
+            slopPx = slopPx,
+            foreignNewDown = ledger.foreignNewDown(frame),
+        )
+        if (verdict != ClickVerdict.Admitted) return null
+    }
+}
+
+/** 受理的第二下：指针本身 + 受理那一帧（第二步簿记的起点） */
+private class AcceptedSecondDown(val change: PointerInputChange, val frame: PointerFrame)
+
+/**
+ * 等第二下按下：窗口长度取状态机的 secondDownTimeoutMillis，超时即判单击；
+ * 返回受理那一击（null = 本次手势已就地结束）。
+ */
+private suspend fun AwaitPointerEventScope.awaitSecondDown(
+    gesture: ReaderTapGestureState,
+    onEffect: (ReaderTapEffect) -> Unit,
+): AcceptedSecondDown? {
+    var accepted: AcceptedSecondDown? = null
+    var ended = false
+    val timedOut = withTimeoutOrNull(gesture.secondDownTimeoutMillis) {
+        while (!ended && accepted == null) {
+            val down = awaitFreshPointerDown()
+            val frame = currentEvent.toPointerFrame()
+            // 同一帧里一起落下的多指：本段不是点按（双指缩放），就地结束、不发单击
+            if (frame.multiDown) {
+                onEffect(gesture.onCancel())
+                ended = true
+            } else {
+                when (val effect = gesture.onSecondDown(down.uptimeMillis)) {
+                    ReaderTapEffect.WaitForAnotherDown -> Unit
+                    ReaderTapEffect.SecondDownAccepted -> accepted = AcceptedSecondDown(down, frame)
+                    else -> {
+                        onEffect(effect)
+                        ended = true
+                    }
+                }
+            }
+        }
+    } == null
+    if (timedOut) onEffect(gesture.onWindowExpired())
+    return accepted
+}
+
+/** 本段指针的质心（容器本地 px）：只算本段自己的指针 */ 
+private fun centroidOf(changes: List<PointerInputChange>): Offset {
+    var sum = Offset.Zero
+    changes.forEach { sum += it.position }
+    return sum / changes.size.toFloat()
+}
+
+/** 本段指针的双指缩放幅度 = 质心到各指针的平均距离 */
+private fun centroidSizeOf(changes: List<PointerInputChange>, centroid: Offset): Float {
+    if (changes.size < 2) return 0f
+    var sum = 0f
+    changes.forEach { sum += (it.position - centroid).getDistance() }
+    return sum / changes.size
 }

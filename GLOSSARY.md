@@ -424,7 +424,7 @@ _Avoid_: 全局状态、应用状态
 **阅读会话模块（ReaderSession）**：
 一次打开的书里与页面渲染无关的行为：条漫预取调度、阅读进度回写、点击/按键/滚轮动作与跨书确认去重、回前台位置量测。
 
-- 载体是 `ui/session/ReaderSession.kt`；不依赖 Compose。界面喂测量帧、喂事件、读状态，动作效果由界面的 `ReaderSessionPort` 实现。
+- 载体是 `ui/session/ReaderSession.kt`；手势的 Compose 指针事件循环也由它持有（界面只交进 `PointerInputScope`），其余规则不依赖 Compose。界面喂测量帧、喂事件、读状态，动作效果由界面的 `ReaderSessionPort` 实现。
 
 _Avoid_: 阅读会话服务、阅读状态机
 
