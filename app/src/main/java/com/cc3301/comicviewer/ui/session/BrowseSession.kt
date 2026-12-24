@@ -51,7 +51,9 @@ internal class BrowseSession(
     private var connectionsJob: Job? = null
     private var resolveJob: Job? = null
     private var rootJob: Job? = null
-    private var pending: BrowseOpenRequest? = null
+    /** 本页一次点击的登记（effect 的键就是它）；null = 当前没有待开的书。 */
+    var pendingOpen: BrowseOpenRequest? = null
+        private set
     private var alive = true
 
     /** 本页连接；连接还没查到或已被删除时为 null。 */
@@ -82,9 +84,6 @@ internal class BrowseSession(
     var startLayerId: String? = null
         private set
 
-    /** 本页一次点击的登记（effect 的键就是它）；null = 当前没有待开的书。 */
-    val pendingOpen: BrowseOpenRequest? get() = pending
-
     /** 会话槽位里**已解析**的浏览来源：同步可用，不必跟异步解析一起等。 */
     val sessionSource: Source? get() = session.browsingSourceIfResolved(connId)
 
@@ -92,7 +91,7 @@ internal class BrowseSession(
     fun start(scope: CoroutineScope) {
         if (this.scope != null) return
         this.scope = scope
-        // 会话槽位可能已有来源：菜单先用它渲染（与旧接线「menuSource 一有值就取」同口径）
+        // 会话槽位可能已有来源：菜单先用它渲染
         refreshRootEntries()
         connectionsJob = scope.launch { observeConnections().collect { onConnections(it) } }
     }
@@ -104,7 +103,7 @@ internal class BrowseSession(
         connection = found
         if (vanished) onConnectionVanished()
         if (found != null && changed) resolveSource(found)
-        notifyChanged()
+        onChanged()
     }
 
     private fun resolveSource(conn: ConnectionEntity) {
@@ -112,15 +111,16 @@ internal class BrowseSession(
         val scope = scope ?: return
         resolveJob = scope.launch {
             val previous = source
+            val previousMenuSource = previous ?: session.browsingSourceIfResolved(connId)
             catchingNonCancellation {
                 withContext(ioDispatcher) { session.browsingSourceFor(conn) }
             }.onSuccess { resolved ->
                 sourceError = null
                 source = resolved
-                // 菜单来源跟着换：来源实例变了才重取（与旧接线「menuSource 变才重跑」同口径）
-                if (resolved !== previous) refreshRootEntries()
+                // 菜单来源实例变了才重取；与启动时先用会话槽位来源取的那一次不重复
+                if (resolved !== previousMenuSource) refreshRootEntries()
             }.onFailure { sourceError = sourceFailureMessage(it) }
-            notifyChanged()
+            onChanged()
         }
     }
 
@@ -131,7 +131,7 @@ internal class BrowseSession(
         val scope = scope ?: return
         if (src == null) {
             rootEntries = null
-            notifyChanged()
+            onChanged()
             return
         }
         rootJob = scope.launch {
@@ -140,14 +140,14 @@ internal class BrowseSession(
                 ?: catchingNonCancellation {
                     withContext(ioDispatcher) { src.rootListing(SortMode.NAME) }
                 }.getOrNull()
-            notifyChanged()
+            onChanged()
         }
     }
 
     /** 重试：换一代重新解析来源并重取路径菜单。 */
     fun retry() {
         advanceReload()
-        notifyChanged()
+        onChanged()
     }
 
     /** 下拉更新：先失效来源的旧缓存、再换代（顺序由 [applyPullToRefresh] 钉住）。 */
@@ -155,11 +155,11 @@ internal class BrowseSession(
         applyPullToRefresh(source ?: sessionSource, containerId) { reloadTick++ }
         refreshing = true
         advanceReload()
-        notifyChanged()
+        onChanged()
     }
 
     private fun advanceReload() {
-        // 旧接线里菜单项随换代回到 null（标题暂不可点），直到新一级目录到手
+        // 菜单项随换代回到 null（标题暂不可点），直到新一级目录到手
         rootEntries = null
         refreshRootEntries()
         val conn = connection
@@ -168,15 +168,15 @@ internal class BrowseSession(
 
     /** 登记一次点书请求：判据与书 id 绑定，导航由界面在 [pendingOpen] 变化后执行。 */
     fun beginBookOpen(entry: BrowseEntry, nav: NavController, openRequests: OpenBookRequests) {
-        pending = browseOpenRequest(openRequests, nav, { alive }, entry.id)
-        notifyChanged()
+        pendingOpen = browseOpenRequest(openRequests, nav, { alive }, entry.id)
+        onChanged()
     }
 
     /** 导航已发生：清掉这一条待开请求。 */
     fun clearPendingOpen() {
-        if (pending != null) {
-            pending = null
-            notifyChanged()
+        if (pendingOpen != null) {
+            pendingOpen = null
+            onChanged()
         }
     }
 
@@ -225,7 +225,7 @@ internal class BrowseSession(
         }
         if (result.markPlaced) position.placed(layer, resetKey)
         refreshing = false
-        notifyChanged()
+        onChanged()
     }
 
     /** 入口 ②（离屏）：记一次并结束该层进屏会话；索引按离场那一刻的档位算。 */
@@ -241,7 +241,4 @@ internal class BrowseSession(
         PerfTiming.log { browseRestoreStopLine(containerId, index, isGrid) }
     }
 
-    private fun notifyChanged() {
-        onChanged()
-    }
 }
