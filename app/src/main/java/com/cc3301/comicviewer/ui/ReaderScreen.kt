@@ -12,7 +12,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
@@ -63,8 +62,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -77,15 +74,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
-import com.cc3301.comicviewer.core.input.ClickAdmission
-import com.cc3301.comicviewer.core.input.ForegroundClickGate
-import com.cc3301.comicviewer.core.input.PointerLedger
-import com.cc3301.comicviewer.core.input.ReaderTapEffect
 import com.cc3301.comicviewer.core.input.WheelHandler
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
-import com.cc3301.comicviewer.core.reader.ZoomController
-import com.cc3301.comicviewer.core.reader.ZoomFrame
 import com.cc3301.comicviewer.core.reader.ZoomGeometry
 import com.cc3301.comicviewer.core.reader.ZoomState
 import com.cc3301.comicviewer.core.reader.wheelSurface
@@ -93,21 +84,16 @@ import com.cc3301.comicviewer.core.source.BookHandle
 import com.cc3301.comicviewer.core.source.BookLanding
 import com.cc3301.comicviewer.core.source.PerfTiming
 import com.cc3301.comicviewer.core.source.Source
-import com.cc3301.comicviewer.core.touch.TapIntent
 import com.cc3301.comicviewer.core.touch.VisiblePage
 import com.cc3301.comicviewer.core.touch.WebtoonJumpPin
 import com.cc3301.comicviewer.core.touch.WebtoonScrollPosition
 import com.cc3301.comicviewer.core.touch.pagedNextTarget
 import com.cc3301.comicviewer.core.touch.pagedPrevTarget
-import com.cc3301.comicviewer.core.touch.tapIntentAt
 import com.cc3301.comicviewer.core.touch.webtoonCurrentPage
 import com.cc3301.comicviewer.core.touch.webtoonTapTarget
 import com.cc3301.comicviewer.core.touch.webtoonVolumeTarget
 import com.cc3301.comicviewer.core.view.CoverBytePriority
 import com.cc3301.comicviewer.core.view.CrossBookBarLayout
-import com.cc3301.comicviewer.core.view.PagePrefetch
-import com.cc3301.comicviewer.core.view.PagePrefetchLedger
-import com.cc3301.comicviewer.core.view.ReaderFocusProbe
 import com.cc3301.comicviewer.core.view.ReaderPageFirstAppearance
 import com.cc3301.comicviewer.core.view.ReaderScrollAnchor
 import com.cc3301.comicviewer.core.view.ReaderViewportPosition
@@ -116,22 +102,18 @@ import com.cc3301.comicviewer.core.view.pageDisplayHeightDp
 import com.cc3301.comicviewer.ui.nav.NavTransitionTimeline
 import com.cc3301.comicviewer.ui.session.LocalOpenBookRequests
 import com.cc3301.comicviewer.ui.session.LocalSessionState
+import com.cc3301.comicviewer.ui.session.ReaderSession
+import com.cc3301.comicviewer.ui.session.ReaderSessionPort
 import com.cc3301.comicviewer.core.view.pageDecodeWidthPx
 import com.cc3301.comicviewer.core.view.readerScrollAnchor
 import com.cc3301.comicviewer.core.view.readerLanding
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 跨书两段式确认状态（3.jpg 风格确认条）。
@@ -380,31 +362,6 @@ private const val CONTENT_FADE_MILLIS: Int = 150
  * 条漫一页可以比一屏高得多：内容锚在页顶才在任何页高下都留在可见范围里（失败页的「点此重试」因此点得到）。
  */
 private val PAGE_PLACEHOLDER_TOP_INSET = 28.dp
-
-/**
- * 本段指针的质心（容器本地 px）。自写而不用 Compose 的 `calculateCentroid`：那两个扩展挂在
- * `PointerEvent` 上、算的是**事件里所有按下指针**，而这里只要本段自己那几个（见调用点的 `ownIds`）。
- */
-private fun centroidOf(changes: List<PointerInputChange>): Offset {
-    var sum = Offset.Zero
-    changes.forEach { sum += it.position }
-    return sum / changes.size.toFloat()
-}
-
-/** 本段指针的「双指缩放幅度」= 质心到各指针的平均距离（与 Compose `calculateCentroidSize` 同一口径，只是只算本段的） */
-private fun centroidSizeOf(changes: List<PointerInputChange>, centroid: Offset): Float {
-    if (changes.size < 2) return 0f
-    var sum = 0f
-    changes.forEach { sum += (it.position - centroid).getDistance() }
-    return sum / changes.size
-}
-
-/**
- * 鼠标的单指平移斜率 = 触摸斜率 × 本系数。系数取 Compose `ViewConfiguration.pointerSlop` 里指针设备那条
- * 比值（`0.125.dp / 18.dp`，乘出来是 px，与设备 touchSlop 无关地落在 1px 以内）：
- * 鼠标没有误触，要求挪过手指级斜率（≈8dp）才跟手就是「拖不动」。
- */
-private const val MOUSE_PAN_SLOP_RATIO: Float = 0.125f / 18f
 
 /**
  * 首批窗口里**这一页**是不是还在等：只有入口页在这一段里走「空占位 + 主题背景色」。
@@ -799,7 +756,7 @@ private fun ReaderSessionContent(
     }
 }
 
-@OptIn(FlowPreview::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReaderSessionBody(
     source: Source,
@@ -832,6 +789,18 @@ private fun ReaderSessionBody(
     // 阅读模式在设置里切换（spec 故事 25）；回到阅读器时重新读取，全局生效
     val mode = remember { AppSettings.readingMode }
     val direction = remember { AppSettings.pageDirection }
+    // 放大状态按页记忆（spec 故事 32）：翻页/回翻不复位；退出阅读器即丢弃（不持久化）。
+    // 这一份是渲染投影——权威状态在阅读会话模块内，每次变化推一份到这里供组合层重画。
+    val zoomByPage = remember { mutableStateMapOf<Int, ZoomState>() }
+    // 阅读会话模块：预取调度、进度回写、阅读动作、手势与放大（`ui/session/ReaderSession.kt`）
+    val readerSession = remember(bookId, mode) {
+        ReaderSession(
+            scope = scope,
+            progressScope = ServiceLocator.appScope,
+            frameClock = { withFrameNanos { it } },
+            onZoomState = { page, state -> zoomByPage[page] = state },
+        )
+    }
 
     // 本次打开的阅读位置与**每页**比例：挂在阅读页条目级的 ViewModel 上（`ReaderSessionState`），
     // 内容写进条目保存态——Activity 重建与进程被系统杀掉后都回来（spec §重建后的位置恢复）
@@ -872,20 +841,6 @@ private fun ReaderSessionBody(
         )
     }
     val pagerState = rememberPagerState(initialPage = startIndex) { handle.pageCount }
-
-    // 放大状态按页记忆（spec 故事 32）：翻页/回翻不复位；退出阅读器即丢弃（不持久化）。
-    // 这一份是**渲染投影**——权威状态在 [ZoomController] 内，每次变化推一份到这里供组合层重画。
-    val zoomByPage = remember { mutableStateMapOf<Int, ZoomState>() }
-
-    // 放大状态的唯一写入者：喂帧与状态算式都在模块内（`core/reader/ZoomController`）。
-    // 帧循环也由它跑，这里只把渲染节拍（`withFrameNanos`）交给它
-    val zoom = remember {
-        ZoomController(
-            scope = scope,
-            frameClock = { withFrameNanos { it } },
-            onState = { page, state -> zoomByPage[page] = state },
-        )
-    }
 
     // 视口尺寸 + 页在窗口中的位置：把双击点换算成「页内坐标」需要（条漫长图节点远高于视口）
     var viewportW by remember { mutableStateOf(0f) }
@@ -992,10 +947,8 @@ private fun ReaderSessionBody(
         }
     }
 
-    // 回前台位置量测（行格式见 `ReaderFocusProbe` 的 KDoc）：锚点从下面这份记账里现读，焦点由再往下的窗口焦点监听翻译。
+    // 回前台位置量测由阅读会话持有（[ReaderSession]）：这里只喂位置与焦点事件；
     // 单页模式不记位置锚点，那里因此也不产行。
-    val focusProbe = remember { ReaderFocusProbe() }
-    val latestPosition = remember { mutableStateOf<ReaderViewportPosition?>(null) }
 
     /**
      * 条漫位置记账：顶部可见页 + 该页内已滚过的百分比（换算唯一出处 [readerScrollAnchor]）。
@@ -1022,7 +975,7 @@ private fun ReaderSessionBody(
                 readerScrollAnchor(position.page, position.offsetPx, position.pageHeightPx),
                 currentPage,
             )
-            latestPosition.value = position
+            readerSession.onPosition(position)
         }
     }
 
@@ -1032,16 +985,14 @@ private fun ReaderSessionBody(
     var confirm by remember { mutableStateOf<CrossBookConfirm?>(null) }
 
     // 回前台点击屏蔽（spec §回前台点击屏蔽）：窗口重新获得焦点起算 300ms 内的点击一律丢弃。
-    // 判据在 `core/input/ForegroundClickGate`（时钟注入，单测锁定）；这里只把窗口焦点翻译成判据的起点。
+    // 判据在 `core/input/ForegroundClickGate`（时钟注入，单测锁定），由阅读会话在窗口焦点回调里起算。
     // 起点取**窗口焦点**而不是「是否从后台回来」：点通知、来电、弹窗关闭后回到前台都走同一次焦点回调。
-    val clickGate = remember { ForegroundClickGate() }
     val hostView = LocalView.current
     DisposableEffect(hostView) {
         val observer = hostView.viewTreeObserver
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-            if (hasFocus) clickGate.onWindowFocused()
             // 回前台位置量测只在条漫模式生效：单页没有位置锚点
-            if (mode == ReadingMode.WEBTOON) focusProbe.onWindowFocused(hasFocus, latestPosition.value)
+            readerSession.onWindowFocused(hasFocus, measure = mode == ReadingMode.WEBTOON)
             // 条漫的所有滚动都在失焦时冻结（单页模式与浏览页不变）。位置在失焦这一刻同步取；
             // 取消必须以 UNDISPATCHED 起：`AndroidUiDispatcher` 只把协程体排队、下一调度才跑，
             // 等它的话旧惯性与定位动画会再推进一帧。
@@ -1069,73 +1020,32 @@ private fun ReaderSessionBody(
     // 视口宽还没测到的首帧记 0：页解码退回本页容器宽（见 [ReaderPage]）。
     val decodeWidthPx = if (viewportW > 0f) pageDecodeWidthPx(viewportW) else 0
 
-    // 条漫滚动预取：窗口随当前页滑动（档位见 [ReaderPageTier]），只在条漫模式且阅读页在组合里时跑。
-    // 作废口径与预览条、封面预取同一套：窗口一变 → 还没开始的任务直接丢，已经在取/解的跑完。
-    // 句柄也进 effect 的键：同书重开 / 打开失败重试会换新句柄，新发出的任务改用新句柄取数
-    //（已经在解的那几张仍跑完——内存键只有书与宽度，它们落进同一把键）。
-    val prefetchLedger = remember(bookId, mode) { PagePrefetchLedger() }
-    // 任务在完成回调里（IO 线程）要把自己摘掉，因此用并发容器
-    val prefetchJobs = remember(bookId, mode) { ConcurrentHashMap<Int, Job>() }
+    // 条漫滚动预取：窗口与调度在阅读会话模块里（[ReaderSession]）；这里只挂载并把当前页喂给模块
     val pageTier = ServiceLocator.readerPageTier
     DisposableEffect(bookId, mode) {
         onDispose {
-            // 离开阅读页 / 切到单页：预取停（还没开始的随任务取消；已在取的那几页也一起取消，与「取消不是失败」同一口径）
-            prefetchJobs.values.forEach { it.cancel() }
-            prefetchJobs.clear()
+            // 离开阅读页 / 切到单页：预取全停（还没开始的随任务取消，已开始的也一起取消）
+            readerSession.stopPrefetch()
         }
     }
     LaunchedEffect(bookId, handle, mode, decodeWidthPx, pageTier) {
         if (mode != ReadingMode.WEBTOON || decodeWidthPx <= 0) return@LaunchedEffect
-        // 视口宽度变了（旋转）：旧窗口按旧宽解出来的图换页后也用不上——没开始的任务直接丢，开始过的跑完
-        prefetchLedger.dropPending(keep = emptySet()).forEach { stale ->
-            prefetchJobs.remove(stale)?.cancel()
-        }
+        readerSession.restartPrefetch(
+            pageCount = handle.pageCount,
+            after = pageTier.prefetchAfter,
+            before = pageTier.prefetchBefore,
+            loadPage = { index ->
+                images.decodePage(handle, index, decodeWidthPx, CoverBytePriority.Prefetch) {
+                    pageBytes.load(handle, index, PageLoadSource.Prefetch)
+                }
+            },
+        )
         snapshotFlow { host.currentPage() }.collect { page ->
-            val window = PagePrefetch.pages(
-                currentPage = page,
-                pageCount = handle.pageCount,
-                after = pageTier.prefetchAfter,
-                before = pageTier.prefetchBefore,
-            )
-            // 窗口一变：没开始、又不在新窗口里的任务直接丢（已经开始的不抢占，跑完为止）
-            prefetchLedger.dropPending(window.toSet()).forEach { stale ->
-                prefetchJobs.remove(stale)?.cancel()
-            }
-            // 这一批任务的令牌：同一页被下一批重新领取时令牌不同，旧任务迟到的收尾不会动新任务的账
-            val owner = Any()
-            val starts = prefetchLedger.begin(
-                owner = owner,
-                pages = window,
-                // 在屏页由可见页那条路取解，优先级更高：预取不跟它抢同一页
-                excluded = host.visiblePages(),
+            readerSession.onPrefetchPage(
+                page = page,
+                visiblePages = host.visiblePages(),
                 cached = { index -> images.cachedPage(bookId, index, decodeWidthPx) != null },
             )
-            for (index in starts) {
-                // 先挂进表再启动：收尾回调按表把自己摘掉，不会留下一个已完成的 Job
-                val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-                    try {
-                        // 已经被下一次窗口变化丢掉：任务还没开始，直接返回（不白取一页）
-                        if (!prefetchLedger.start(index, owner)) return@launch
-                        images.decodePage(handle, index, decodeWidthPx, CoverBytePriority.Prefetch) {
-                            // 取字节走预取档（与预览格同一让位优先级，诊断行用 source=prefetch 分开）
-                            pageBytes.load(handle, index, PageLoadSource.Prefetch)
-                        }
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        // 同一批次内不重试：失败结算后，要不要再解由下一次窗口变化决定；
-                        // 滚到那一页时阅读页自己会取，并按页给出失败提示与重试
-                    }
-                }
-                prefetchJobs[index] = job
-                // 收尾挂在完成回调上（不是协程体的 finally）：被取消在开工之前的任务也会走到这里。
-                // **带身份**：只摘「还是这一条」、只结算「还是这一批领的那一页」——
-                // 被丢掉的旧任务不能摘掉同页的新任务、也不能把新任务的领取提前放掉。
-                job.invokeOnCompletion {
-                    if (prefetchJobs.remove(index, job)) prefetchLedger.settle(index, owner)
-                }
-                job.start()
-            }
         }
     }
 
@@ -1145,7 +1055,7 @@ private fun ReaderSessionBody(
 
     // 相邻书查询：只读会话快照（不再列目录/探测子目录），但仍要按 id 取一次节点
     // （SAF = provider IPC、SMB/WebDAV = 一次 stat），因此照旧留在 IO 线程
-    suspend fun neighborId(prev: Boolean): String? = withContext(Dispatchers.IO) {
+    suspend fun neighborBookId(prev: Boolean): String? = withContext(Dispatchers.IO) {
         val neighbors = source.neighbors(bookId)
         if (prev) neighbors.prev else neighbors.next
     }
@@ -1156,29 +1066,16 @@ private fun ReaderSessionBody(
     // 书 id 一变（换书）本效果重跑，离开本页随组合一起取消（不白列一层）。
     LaunchedEffect(bookId) { warmNeighborsQuietly(source, bookId) }
 
-    // 统一进度写入：APP 级域 fire-and-forget（协程不随组合取消）
-    val savePage = remember(source, bookId, handle) {
-        { page: Int ->
-            ServiceLocator.appScope.launch {
-                runCatching { source.writeProgress(bookId, page, handle.pageCount) }
-            }
-            Unit
-        }
-    }
-
-    // 阅读中节流保存（spec）：2000ms 时间窗合并快速翻动，停顿后落盘最新页。
-    // 窗口取这么长的理由：每写一次都会让**常驻的浏览页**（进阅读器不销毁）重算一次进度映射并重组，
-    // Komga 来源还会多一次回传服务器的往返；停 2 秒写一次仍然抗得住「读到一半被杀」。
+    // 进度回写：2 秒节流与退出兜底都在阅读会话模块里（[ReaderSession]）；这里只把当前页喂给模块
     LaunchedEffect(host, bookId) {
-        snapshotFlow { host.currentPage() }
-            .drop(1)                 // 起始页不写：打开那一下不写进度（写点在阅读中与离开阅读页）
-            .debounce(2000)
-            .collect { page -> savePage(page) }
+        readerSession.restartProgress { page ->
+            source.writeProgress(bookId, page, handle.pageCount)
+        }
+        snapshotFlow { host.currentPage() }.collect { page -> readerSession.onProgressPage(page) }
     }
-
     // 退出兜底写（节流尾窗内的停留页由此补上）
     DisposableEffect(host, bookId) {
-        onDispose { savePage(host.currentPage()) }
+        onDispose { readerSession.flushProgress(host.currentPage()) }
     }
 
     // 菜单开启时系统返回优先关菜单；抽屉开着时这一处也让位（那次返回只关抽屉）。
@@ -1186,76 +1083,6 @@ private fun ReaderSessionBody(
     // （入口先 `closeDrawer()` 再导航）——这里是「内容层处理器口径一致」的一部分。
     BackHandler(enabled = contentBackEnabled(menuState.menuVisible, LocalDrawerIsClosed.current)) { menuState.menuVisible = false }
 
-    // 到边（书首/书末）已请求过跨书确认的**方向**；null = 下一次到边按键可以再请求。
-    // 去重的目的：长按连发停在边上时，不要每一发都重弹提示 / 重查邻居。
-    // 复位口径（不复位会把该方向的按键变成永久静默键——条被点掉后再按就没反应了）：
-    // ① 真的翻了一页（离开边）② 确认条被点掉 ③ 任何一次触摸/左键点击（走 [onTapIntent]，含呼出菜单）。
-    // 无邻书时只弹提示、没有条可点掉，所以靠 ③ + ① 复位：点过屏或翻过页，下一次到边照弹提示。
-    var edgeConfirmSent by remember(host, bookId) { mutableStateOf<Boolean?>(null) }
-
-    // 跨书两段式确认请求（音量键与触摸区共用这一份）：
-    // 无邻书 → 提示；有邻书 → 弹出确认条（按条内按钮才真换书）
-    suspend fun requestCrossBook(forward: Boolean) {
-        val target = neighborId(prev = !forward)
-        if (target == null) {
-            toast(if (forward) "无下一本" else "无上一本")
-        } else {
-            confirm = CrossBookConfirm(
-                targetBookId = target,
-                currentLabel = if (forward) "最后一页" else "第一页",
-                actionLabel = if (forward) "下一本书" else "上一本书",
-                forward = forward,
-            )
-        }
-    }
-
-    // 触摸区域类型 3（spec 故事 26）：两模式、两方向统一——左=上一页、中=菜单、右=下一页
-    fun onTapIntent(intent: TapIntent) {
-        // 任何一次点击都解除「到边已请求过」的去重：下一次到边的音量键因此必重新请求
-        edgeConfirmSent = null
-        when (intent) {
-            TapIntent.MENU -> menuState.menuVisible = true
-            // 书首（或条漫首图内部已到顶）→ 跨书两段式确认
-            TapIntent.PREV_PAGE -> scope.launch { if (!host.goPrev()) requestCrossBook(forward = false) }
-            TapIntent.NEXT_PAGE -> scope.launch { if (!host.goNext()) requestCrossBook(forward = true) }
-        }
-    }
-
-    // 触摸与鼠标（左键、右键、中键）都走 Compose 点按通路，落在这里（spec 故事 26/36）
-    fun onTapZone(x: Float, width: Float) = onTapIntent(tapIntentAt(x, width))
-
-    // 音量键翻页（spec 故事 39）：单页=翻一页、条漫=跳到下一页/上一页页首；
-    // **长按连发每一发都翻一页**（MainActivity 把每一发 DOWN 都送进来，它不自己判发数）。
-    // 首/末页没有可翻的页时，触发与触摸区（首页左区 / 末页右区）**同一份** [requestCrossBook]，
-    // 并**始终消费**按键——阅读器内不得改系统音量（需求 2；MainActivity 据此不再把按键交回系统）。
-    // 连发停在首/末页会反复进来：同一方向只请求一次（见 [edgeConfirmSent] 的复位口径），
-    // 一旦真的翻了一页就复位，下次到边重新请求。
-    val volumeHandler: (VolumeAction) -> Boolean = remember(host, bookId) {
-        { action ->
-            val forward = action == VolumeAction.NEXT
-            if (host.canMoveOnePage(forward)) {
-                edgeConfirmSent = null
-                scope.launch { host.moveOnePage(forward) }
-            } else if (edgeConfirmSent != forward) {
-                edgeConfirmSent = forward
-                scope.launch { requestCrossBook(forward) }
-            }
-            true
-        }
-    }
-    RegisterSlot(ServiceLocator.volumeKeySlot, volumeHandler)
-
-    // 鼠标滚轮接入（spec 故事 22/35）：与音量键同一手法，注册给 MainActivity 的分发入口。
-    // 单页模式一格=翻一页（条漫交给列表自身滚动）。
-    // 单页模式的滚轮在 MainActivity 就被这里吃掉、正文那层看不到这个事件
-    val wheelHandler = remember(host, mode) {
-        WheelHandler(mode.wheelSurface) { forward ->
-            val moved = host.canMoveOnePage(forward)
-            if (moved) scope.launch { host.moveOnePage(forward) }
-            moved
-        }
-    }
-    RegisterSlot(ServiceLocator.wheelSlot, wheelHandler)
 
     /** 渲染投影：模块没推过状态的页就是适屏 */
     fun zoomOf(index: Int): ZoomState = zoomByPage[index] ?: ZoomState()
@@ -1278,21 +1105,6 @@ private fun ReaderSessionBody(
         }
     }
 
-    /**
-     * 一帧手势输入：几何按作用页现取，指针字段由调用点从事件翻译而来。
-     * [slopPx] = 本段的起手斜率（按输入源分流，见手势段）。
-     */
-    fun gestureFrame(page: Int, segmentStart: Boolean, count: Int, pos: Offset, spanPx: Float, slopPx: Float) =
-        ZoomFrame(
-            geometry = geometryOf(page),
-            segmentStart = segmentStart,
-            pointerCount = count,
-            centroidX = pos.x,
-            centroidY = pos.y,
-            spanPx = spanPx,
-            panSlopPx = slopPx,
-        )
-
     fun pageIndexAt(pos: Offset): Int = readerPageIndexAt(
         pos = pos,
         current = host.currentPage(),
@@ -1300,6 +1112,44 @@ private fun ReaderSessionBody(
         bounds = pageBounds,
         viewportOrigin = Offset(viewportLeft, viewportTop),
     )
+
+    // 阅读会话对接界面的动作口：会话决定做什么（翻页 / 跨书确认 / 呼出菜单 / 放大落点），这里落具体效果
+    val sessionPort = remember(host, bookId, mode) {
+        object : ReaderSessionPort {
+            override fun canMoveOnePage(forward: Boolean): Boolean = host.canMoveOnePage(forward)
+            override suspend fun moveOnePage(forward: Boolean) = host.moveOnePage(forward)
+            override suspend fun goPrev(): Boolean = host.goPrev()
+            override suspend fun goNext(): Boolean = host.goNext()
+            override suspend fun neighborId(prev: Boolean): String? = neighborBookId(prev)
+            override fun openMenu() { menuState.menuVisible = true }
+            override fun onCrossBook(forward: Boolean, targetBookId: String?) {
+                if (targetBookId == null) {
+                    toast(if (forward) "无下一本" else "无上一本")
+                } else {
+                    confirm = CrossBookConfirm(
+                        targetBookId = targetBookId,
+                        currentLabel = if (forward) "最后一页" else "第一页",
+                        actionLabel = if (forward) "下一本书" else "上一本书",
+                        forward = forward,
+                    )
+                }
+            }
+            override fun zoomGeometry(page: Int): ZoomGeometry = geometryOf(page)
+            override fun doubleTapScale(): Float = AppSettings.doubleTapScale
+            override fun pageAt(x: Float, y: Float): Int = pageIndexAt(Offset(x, y))
+            override fun viewportWidth(): Float = viewportW
+        }
+    }
+
+    // 音量键与滚轮翻页（spec 故事 22/35/39）：仲裁与跨书确认去重在阅读会话里，这里只注册处理器
+    val volumeHandler: (VolumeAction) -> Boolean =
+        remember(sessionPort) { { action -> readerSession.onVolumeAction(action, sessionPort) } }
+    RegisterSlot(ServiceLocator.volumeKeySlot, volumeHandler)
+
+    val wheelHandler = remember(sessionPort, mode) {
+        WheelHandler(mode.wheelSurface) { forward -> readerSession.onWheel(forward, sessionPort) }
+    }
+    RegisterSlot(ServiceLocator.wheelSlot, wheelHandler)
 
     // 底边系统手势带：带高 = 系统手势区底部 inset，组合期按当前密度折成 px
     val bottomGestureStripPx = WindowInsets.systemGestures.getBottom(density).toFloat()
@@ -1316,84 +1166,15 @@ private fun ReaderSessionBody(
             viewportH = it.height.toFloat()
         }
         .pointerInput(host, bookId, viewportW, viewportH, bottomGestureStripPx) {
-            // 单击 / 双击：用 [detectReaderTapGestures] 替掉 `detectTapGestures` ——
-            // 它把双击等待窗口从平台默认的 300ms 钉到 150ms（见 [ReaderTapGesture]），
-            // 单击因此早 150ms 唤出菜单；「单击立即响应 + 双击第二下撤销」会让菜单在双击时闪一下，已否决。
-            detectReaderTapGestures(
-                // 点击准入：回前台屏蔽、底边系统手势带、双指同落、位移越斜率按固定顺序判完给结论
-                admission = ClickAdmission(
-                    foregroundAllowsClick = clickGate::allowsClick,
-                    bottomStripPx = bottomGestureStripPx,
-                ),
-                onEffect = { effect ->
-                    when (effect) {
-                        // 双击放大（spec 故事 31）：以双击位置为中心；再次双击恢复适屏（故事 32）。
-                        // 锚点换算与过渡都在模块内，这里只给落点与几何
-                        is ReaderTapEffect.DoubleTap -> {
-                            val pos = Offset(effect.x, effect.y)
-                            zoom.onDoubleTap(geometryOf(pageIndexAt(pos)), pos.x, pos.y, AppSettings.doubleTapScale)
-                        }
-                        is ReaderTapEffect.SingleTap -> onTapZone(effect.x, size.width.toFloat())
-                        else -> Unit
-                    }
-                },
-            )
+            readerSession.runTapInput(this, sessionPort, bottomGestureStripPx)
         }
-        // 放大态的平移 + 双指缩放（spec 故事 33/34）：判定与落点都在 `core/reader/ZoomController`，
-        // 这里只做事件翻译与喂帧。读 `PointerEventPass.Initial` —— 抢在列表内建滚动（Main 阶段、最内层）之前消费，
-        // 拖动因此不会被列表吞掉（`transformable` 在 Main 阶段看到的是已被消费的 change，整段退出）。
         .pointerInput(host, bookId, viewportW, viewportH) {
-            awaitEachGesture {
-                val down = awaitFreshPointerDown(pass = PointerEventPass.Initial)
-                // 作用页与双击同一口径：指针位置所在的那一页，**手势期间锁定**（中途拖到邻页也不换手）
-                val page = pageIndexAt(down.position)
-                // 单指平移的斜率按输入源分流：鼠标用平台的指针设备斜率（跟手即动），触摸用触摸斜率
-                val slopPx = if (down.type == PointerType.Mouse) {
-                    viewConfiguration.touchSlop * MOUSE_PAN_SLOP_RATIO
-                } else {
-                    viewConfiguration.touchSlop
-                }
-                // 按下那一帧先喂进去：状态机以它为平移起点（否则「按下到第一次移动」这段短位移会算进斜率）
-                val consumed = zoom.onGestureFrame(
-                    gestureFrame(page, segmentStart = true, count = 1, pos = down.position, spanPx = 0f, slopPx = slopPx),
-                )
-                if (consumed) down.consume()
-                // 本段**自己的**指针（判定在 `core/input/PointerLedger.kt`）：触发本段的这一根 + 本段期间
-                // 新落下的那些。只认它们——别人（例如系统没认到松手而一直「按着」的鼠标）既不算进双指缩放，
-                // 也不拖住本段的结束；不这么收的话，一个卡住的指针会让本段永远结束不了，双指缩放与平移从此全部失效。
-                // 同一帧里一起落下的多指也算本段的（否则双指同落会被当成单指，双指缩放失效）
-                val ledger = PointerLedger()
-                ledger.start(currentEvent.toPointerFrame())
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val ownIds = ledger.advance(event.toPointerFrame())
-                    val own = event.changes.filter { it.id.value in ownIds }
-                    if (own.isEmpty()) {
-                        // 手势结束：状态机复位（放大态平移不做惯性）
-                        zoom.onGestureFrame(
-                            gestureFrame(page, segmentStart = false, count = 0, pos = Offset.Zero, spanPx = 0f, slopPx = slopPx),
-                        )
-                        return@awaitEachGesture
-                    }
-                    val centroid = centroidOf(own)
-                    val stepConsumed = zoom.onGestureFrame(
-                        gestureFrame(
-                            page,
-                            segmentStart = false,
-                            count = own.size,
-                            pos = centroid,
-                            spanPx = centroidSizeOf(own, centroid),
-                            slopPx = slopPx,
-                        ),
-                    )
-                    if (stepConsumed) own.forEach { it.consume() }
-                }
-            }
+            readerSession.runZoomPanInput(this, sessionPort) { x, y -> pageIndexAt(Offset(x, y)) }
         }
 
     // 视口变化（旋转/多窗口）后按新页框重新钳制已有放大状态：延到布局完成，否则读到的 pageBounds 还是旧尺寸
     LaunchedEffect(viewportW, viewportH) {
-        if (viewportW > 0f && viewportH > 0f) zoom.onViewportChanged { index -> geometryOf(index) }
+        if (viewportW > 0f && viewportH > 0f) readerSession.onViewportChanged { index -> geometryOf(index) }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -1493,7 +1274,7 @@ private fun ReaderSessionBody(
                 onDismiss = {
                     // 条被点掉 → 一并解除去重：同方向再按音量键要能重新弹条
                     confirm = null
-                    edgeConfirmSent = null
+                    readerSession.onCrossBookDismissed()
                 },
             )
         }
@@ -1524,13 +1305,13 @@ private fun ReaderSessionBody(
                 },
                 onPrevBook = {
                     scope.launch {
-                        val prev = neighborId(prev = true)
+                        val prev = neighborBookId(prev = true)
                         if (prev == null) toast("无上一本") else onOpenBook(prev)
                     }
                 },
                 onNextBook = {
                     scope.launch {
-                        val next = neighborId(prev = false)
+                        val next = neighborBookId(prev = false)
                         if (next == null) toast("无下一本") else onOpenBook(next)
                     }
                 },

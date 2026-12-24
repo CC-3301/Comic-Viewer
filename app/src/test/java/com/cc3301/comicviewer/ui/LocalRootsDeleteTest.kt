@@ -36,7 +36,7 @@ import org.robolectric.annotation.Config
  * 未覆盖的界面部分（只能设备验）：行尾「删除」按钮与二次确认弹窗本身、整行的点击热区；
  * 「启动退化」只到数据层——端到端退化由 `AppNav.prepareStartup`（组合期代码）加设备清单守护，
  * 它的纯函数契约由 `StartupRoutingTest` 锁定。同理，删掉最后一个连接后的退栈只锁到判定层
- * （[connectionVanished]），退栈调用点 `rememberConnectionSource` 也只在设备上跑。
+ * （[connectionVanished]），退栈调用点（浏览会话模块 `onConnectionVanished` → `nav.popBackStack`）也只在设备上跑。
  *
  * **碰库的断言只写在一个用例里**：`ServiceLocator.db` 是进程级单例（app classloader 里跨用例存活），
  * 而 Robolectric 的 SQLite shadow 状态按用例重置——同一个类里第二个碰库的用例会拿着上一个用例
