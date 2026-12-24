@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 旧落盘路径的升级兼容（ADR 0002 决策 7）：升级前的 `containerId = null` 表示「连接起点层那一屏」，
+ * 旧落盘路径的升级兼容：升级前的 `containerId = null` 表示「连接起点层那一屏」，
  * 现在 null 恒指根层。恢复旧记录时把**首层**换成连接的起点层，落点因此与升级前一致、标题仍是连接名。
  *
  * 判别力：把 [BrowseLocation.withRestoredStartLayer] 改成原样返回，落到浏览层与落到顶层入口的两条恢复用例即红。

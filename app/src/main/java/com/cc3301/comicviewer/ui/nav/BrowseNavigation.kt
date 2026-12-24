@@ -143,7 +143,7 @@ internal class BrowseNavigation(
 }
 
 /**
- * 旧落盘记录的首层重写（ADR 0002 决策 7）：升级前的 `containerId = null` 表示「连接起点层那一屏」，
+ * 旧落盘记录的首层重写：升级前的 `containerId = null` 表示「连接起点层那一屏」，
  * 现在 null 恒指根层——不重写的话，升级后的第一次启动会落到根层（比升级前多一次点击）。
  *
  * [startLayer] = 连接的起点层落位（容器 id 与标题，见 `startBrowseLocation`）：来源的 `startLayer()` 非 null 时

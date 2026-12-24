@@ -166,7 +166,7 @@ private fun rememberBackStack(nav: NavHostController): List<NavBackStackEntry> =
     nav.currentBackStack.collectAsState().value
 
 /**
- * 旧落盘记录恢复时要换上的起点层（ADR 0002 决策 7）：连接的起点层那一屏——容器 id 取自 `Source.startLayer()`，
+ * 旧落盘记录恢复时要换上的起点层：连接的起点层那一屏——容器 id 取自 `Source.startLayer()`，
  * 标题沿用连接显示名（与进连接时的落位同一处判据，见 [startBrowseLocation]）。
  *
  * `null` = 不改写：来源还没就绪（浏览页会按路由自行解析并显示重试），或起点层就是根层（非 Komga 来源恒如此）。
@@ -249,7 +249,7 @@ fun AppNav() {
             } else {
                 // 会话建不起来不阻断——浏览页会按路由 connId 自行解析并显示重试（同一对调用也用于顶层落点重建的链）
                 val browseSource = adoptSessionSourceForBrowseChain(session, conn, target.browsing.connId)
-                // 旧落盘记录的首层要换成的起点层（ADR 0002 决策 7）：来源没就绪时为 null ⇒ 不改写
+                // 旧落盘记录的首层要换成的起点层：来源没就绪时为 null ⇒ 不改写
                 StartupReadOutcome(target, startLayer = startLayerOf(browseSource, conn))
             }
         }
@@ -395,7 +395,7 @@ fun AppNav() {
                     //（只恢复一层的话，重启后返回只剩「回首页」一条路——追加口径的现象 A）。
                     // 只恢复目录层级；排序是全局设置本就保持。滚动位置由 `ui/BrowseScrollPosition` 单独落盘一份，
                     // 重启落回**同一层**时恢复（`BrowseLocation` 仍不含位置——它只记目录层级）。
-                    // 旧记录的首层 null 表示「连接起点层那一屏」（ADR 0002 决策 7）：落点与落盘路径首层
+                    // 旧记录的首层 null 表示「连接起点层那一屏」：落点与落盘路径首层
                     // 都在 [BrowseNavigation.landStartupBrowser] 一处重写，这里交**原始落点**，不预先重写。
                     // **压首页与压浏览链在同一帧里同步压完**（[BrowseNavigation.landStartupBrowser]）：两跳之间不再挂起，
                     // 首页不会被组合出一帧。
