@@ -1,5 +1,10 @@
 package com.cc3301.comicviewer.ui.session
 
+import com.cc3301.comicviewer.core.input.ReaderTapEffect
+import com.cc3301.comicviewer.core.reader.VolumeAction
+import com.cc3301.comicviewer.core.source.PerfTiming
+import com.cc3301.comicviewer.core.touch.TapIntent
+import com.cc3301.comicviewer.core.view.ReaderViewportPosition
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -8,15 +13,19 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
- * 阅读会话模块的接口契约：条漫预取调度与阅读进度回写。
+ * 阅读会话模块的接口契约：条漫预取调度、阅读进度回写、阅读动作与跨书确认去重、回前台位置量测。
  *
  * 预取：窗口内未缓存、不在屏的页才取；窗口变化取消还没开始的任务、不打断已开始的；离开时全停。
  * 进度：起始页不写；停顿 2000ms 才写最新页；退出时立即补写并取消挂起的计时。
+ * 动作：点按按三区分派、双击按落点选页放大；到边连发同方向只请求一次跨书确认；滚轮只在真的翻页时消费。
+ * 量测：失焦与回前台两行都取最近喂入的位置；单页模式不产行。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderSessionTest {
@@ -148,5 +157,133 @@ class ReaderSessionTest {
         advanceTimeBy(2_000)
         runCurrent()
         assertEquals("新收集只写后续页", listOf(7), second)
+    }
+
+    // ---------- 阅读动作、跨书确认去重、回前台量测 ----------
+
+    private val lines = PerfTiming.newRecordedLinesForTest()
+
+    @Before
+    fun 打开量测开关() {
+        PerfTiming.forcedForTest = true
+        PerfTiming.recordedLinesForTest = lines
+    }
+
+    @After
+    fun 收口() {
+        PerfTiming.forcedForTest = null
+        PerfTiming.recordedLinesForTest = null
+        lines.clear()
+    }
+
+    private class FakePort : ReaderSessionPort {
+        var canMove = false
+        var neighbor: String? = null
+        var prevResult = true
+        var nextResult = true
+        var page = 7
+        var width = 300f
+        val moved = mutableListOf<Boolean>()
+        val crossBooks = mutableListOf<Pair<Boolean, String?>>()
+        val zooms = mutableListOf<Triple<Int, Float, Float>>()
+        var menuOpened = 0
+        var prevCalls = 0
+        var nextCalls = 0
+
+        override fun canMoveOnePage(forward: Boolean): Boolean = canMove
+        override suspend fun moveOnePage(forward: Boolean) { moved += forward }
+        override suspend fun goPrev(): Boolean { prevCalls++; return prevResult }
+        override suspend fun goNext(): Boolean { nextCalls++; return nextResult }
+        override suspend fun neighborId(prev: Boolean): String? = neighbor
+        override fun openMenu() { menuOpened++ }
+        override fun onCrossBook(forward: Boolean, targetBookId: String?) { crossBooks += forward to targetBookId }
+        override fun zoomAt(page: Int, x: Float, y: Float) { zooms += Triple(page, x, y) }
+        override fun pageAt(x: Float, y: Float): Int = page
+        override fun viewportWidth(): Float = width
+    }
+
+    @Test
+    fun `到边连发同方向只请求一次 点击后复位 真翻页后也复位`() = runTest {
+        val port = FakePort()
+        val session = session()
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        runCurrent()
+        assertEquals("同方向连发只请求一次", listOf(true to null), port.crossBooks)
+
+        session.onTapIntent(TapIntent.MENU, port)
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        runCurrent()
+        assertEquals("点击解除去重，下一次到边重新请求", 2, port.crossBooks.size)
+
+        port.canMove = true
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        port.canMove = false
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        runCurrent()
+        assertEquals("真的翻了一页后解除去重", 3, port.crossBooks.size)
+        assertTrue("音量翻页始终消费按键", session.onVolumeAction(VolumeAction.PREV, port))
+    }
+
+    @Test
+    fun `确认条被点掉后同方向可以再次请求`() = runTest {
+        val port = FakePort().apply { neighbor = "next-book" }
+        val session = session()
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        runCurrent()
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        runCurrent()
+        assertEquals("有邻书时只请求一次", listOf(true to "next-book"), port.crossBooks)
+        session.onCrossBookDismissed()
+        session.onVolumeAction(VolumeAction.NEXT, port)
+        runCurrent()
+        assertEquals("点掉确认条后再次请求", 2, port.crossBooks.size)
+    }
+
+    @Test
+    fun `单击按三区分派 双击按落点选页放大`() = runTest {
+        val port = FakePort()
+        val session = session()
+        session.onTapEffect(ReaderTapEffect.SingleTap(10f, 10f), port)
+        runCurrent()
+        assertEquals("左区 = 上一页", 1, port.prevCalls)
+        session.onTapEffect(ReaderTapEffect.SingleTap(150f, 10f), port)
+        assertEquals("中区 = 呼出菜单", 1, port.menuOpened)
+        session.onTapEffect(ReaderTapEffect.SingleTap(290f, 10f), port)
+        runCurrent()
+        assertEquals("右区 = 下一页", 1, port.nextCalls)
+        session.onTapEffect(ReaderTapEffect.DoubleTap(250f, 20f), port)
+        assertEquals("双击不触发翻页，只按落点所在页放大", Triple(7, 250f, 20f), port.zooms.single())
+    }
+
+    @Test
+    fun `滚轮只有真的翻页时才消费`() = runTest {
+        val port = FakePort()
+        val session = session()
+        assertEquals("翻不动时不消费", false, session.onWheel(forward = true, port))
+        port.canMove = true
+        assertEquals("翻得动时消费", true, session.onWheel(forward = true, port))
+        runCurrent()
+        assertEquals(listOf(true), port.moved)
+    }
+
+    @Test
+    fun `回前台量测取最近位置 单页模式不产行`() = runTest {
+        val session = session()
+        session.onPosition(ReaderViewportPosition(page = 3, offsetPx = 12, pageHeightPx = 900))
+        session.onWindowFocused(false, measure = true)
+        session.onWindowFocused(true, measure = true)
+        session.onWindowFocused(false, measure = false)
+        assertEquals(
+            listOf(
+                "readerFocus phase=lost page=3 offset=12 height=900",
+                "readerFocus phase=gained page=3 offset=12 height=900",
+            ),
+            lines.filter { it.startsWith("readerFocus") },
+        )
+
+        val fresh = session()
+        fresh.onWindowFocused(true, measure = true)
+        assertEquals("还没有位置时不产行", 2, lines.count { it.startsWith("readerFocus") })
     }
 }

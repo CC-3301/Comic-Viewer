@@ -1,7 +1,13 @@
 package com.cc3301.comicviewer.ui.session
 
+import com.cc3301.comicviewer.core.input.ReaderTapEffect
+import com.cc3301.comicviewer.core.reader.VolumeAction
+import com.cc3301.comicviewer.core.touch.TapIntent
+import com.cc3301.comicviewer.core.touch.tapIntentAt
 import com.cc3301.comicviewer.core.view.PagePrefetch
 import com.cc3301.comicviewer.core.view.PagePrefetchLedger
+import com.cc3301.comicviewer.core.view.ReaderFocusProbe
+import com.cc3301.comicviewer.core.view.ReaderViewportPosition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -13,11 +19,41 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 阅读会话：一次打开的书里与页面渲染无关的两块行为——条漫预取调度与阅读进度回写。
+ * 阅读会话：一次打开的书里与页面渲染无关的行为——条漫预取调度、阅读进度回写、
+ * 点击/按键/滚轮的阅读动作与跨书确认去重、回前台位置量测。
  *
- * 界面只负责喂入窗口设置、当前页与离开事件；「取消谁、何时写」的规则都在这里。
+ * 界面只负责喂入窗口设置、当前页、事件与测量帧；「取消谁、何时写、谁先谁后」的规则都在这里。
  * 模块不依赖 Compose，规则可以直接在接口上测。
  */
+internal interface ReaderSessionPort {
+    /** 这一方向还能翻一页吗 */
+    fun canMoveOnePage(forward: Boolean): Boolean
+
+    suspend fun moveOnePage(forward: Boolean)
+
+    suspend fun goPrev(): Boolean
+
+    suspend fun goNext(): Boolean
+
+    /** 相邻书的 id：没有邻书时为 null */
+    suspend fun neighborId(prev: Boolean): String?
+
+    /** 呼出阅读菜单 */
+    fun openMenu()
+
+    /** 跨书请求的结果：[targetBookId] 为 null 表示没有邻书，否则为可请求确认的目标 */
+    fun onCrossBook(forward: Boolean, targetBookId: String?)
+
+    /** 双击放大：作用页由会话按落点选定，界面按该页几何放大 */
+    fun zoomAt(page: Int, x: Float, y: Float)
+
+    /** 落点所在页（在屏页里按页框命中） */
+    fun pageAt(x: Float, y: Float): Int
+
+    /** 视口宽度（触摸三区的分母） */
+    fun viewportWidth(): Float
+}
+
 internal class ReaderSession(
     /** 组合级作用域：预取任务与进度节流计时都挂在这里，离开阅读页随组合取消 */
     private val scope: CoroutineScope,
@@ -141,6 +177,77 @@ internal class ReaderSession(
         progressScope.launch {
             runCatching { write(page) }
         }
+    }
+
+    // ---------- 点击 / 按键 / 滚轮与跨书确认 ----------
+
+    /** 到边（书首/书末）已请求过跨书确认的**方向**；null = 下一次到边按键可以再请求 */
+    private var edgeConfirmSent: Boolean? = null
+
+    /**
+     * 一次点击（菜单 / 翻页区 / 跨书确认）：任何点击都解除到边去重。
+     * 复位口径（不复位会把该方向的按键变成永久静默键）：① 真的翻了一页 ② 确认条被点掉 ③ 任何一次点击。
+     */
+    fun onTapIntent(intent: TapIntent, port: ReaderSessionPort) {
+        edgeConfirmSent = null
+        when (intent) {
+            TapIntent.MENU -> port.openMenu()
+            TapIntent.PREV_PAGE -> scope.launch { if (!port.goPrev()) requestCrossBook(forward = false, port) }
+            TapIntent.NEXT_PAGE -> scope.launch { if (!port.goNext()) requestCrossBook(forward = true, port) }
+        }
+    }
+
+    /** 点按识别器给出的效果：双击放大、单击按三区分派；其余信号不在这里落动作 */
+    fun onTapEffect(effect: ReaderTapEffect, port: ReaderSessionPort) {
+        when (effect) {
+            is ReaderTapEffect.DoubleTap -> port.zoomAt(port.pageAt(effect.x, effect.y), effect.x, effect.y)
+            is ReaderTapEffect.SingleTap -> onTapIntent(tapIntentAt(effect.x, port.viewportWidth()), port)
+            else -> Unit
+        }
+    }
+
+    /** 音量键：可翻就翻并解除到边去重；到边时同一方向只请求一次；始终消费按键 */
+    fun onVolumeAction(action: VolumeAction, port: ReaderSessionPort): Boolean {
+        val forward = action == VolumeAction.NEXT
+        if (port.canMoveOnePage(forward)) {
+            edgeConfirmSent = null
+            scope.launch { port.moveOnePage(forward) }
+        } else if (edgeConfirmSent != forward) {
+            edgeConfirmSent = forward
+            scope.launch { requestCrossBook(forward, port) }
+        }
+        return true
+    }
+
+    /** 滚轮：能翻就翻；返回是否已消费 */
+    fun onWheel(forward: Boolean, port: ReaderSessionPort): Boolean {
+        val moved = port.canMoveOnePage(forward)
+        if (moved) scope.launch { port.moveOnePage(forward) }
+        return moved
+    }
+
+    /** 跨书确认条被点掉：解除到边去重 */
+    fun onCrossBookDismissed() {
+        edgeConfirmSent = null
+    }
+
+    private suspend fun requestCrossBook(forward: Boolean, port: ReaderSessionPort) {
+        port.onCrossBook(forward, port.neighborId(prev = !forward))
+    }
+
+    // ---------- 回前台位置量测 ----------
+
+    private val focusProbe = ReaderFocusProbe()
+    private var latestPosition: ReaderViewportPosition? = null
+
+    /** 当前顶部可见页位置变了（只在条漫模式喂） */
+    fun onPosition(position: ReaderViewportPosition) {
+        latestPosition = position
+    }
+
+    /** 窗口焦点变化：量测只在条漫模式启用 */
+    fun onWindowFocused(hasFocus: Boolean, measure: Boolean) {
+        if (measure) focusProbe.onWindowFocused(hasFocus, latestPosition)
     }
 
     private companion object {
