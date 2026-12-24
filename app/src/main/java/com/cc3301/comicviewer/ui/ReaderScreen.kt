@@ -105,8 +105,6 @@ import com.cc3301.comicviewer.core.touch.webtoonTapTarget
 import com.cc3301.comicviewer.core.touch.webtoonVolumeTarget
 import com.cc3301.comicviewer.core.view.CoverBytePriority
 import com.cc3301.comicviewer.core.view.CrossBookBarLayout
-import com.cc3301.comicviewer.core.view.PagePrefetch
-import com.cc3301.comicviewer.core.view.PagePrefetchLedger
 import com.cc3301.comicviewer.core.view.ReaderFocusProbe
 import com.cc3301.comicviewer.core.view.ReaderPageFirstAppearance
 import com.cc3301.comicviewer.core.view.ReaderScrollAnchor
@@ -116,22 +114,17 @@ import com.cc3301.comicviewer.core.view.pageDisplayHeightDp
 import com.cc3301.comicviewer.ui.nav.NavTransitionTimeline
 import com.cc3301.comicviewer.ui.session.LocalOpenBookRequests
 import com.cc3301.comicviewer.ui.session.LocalSessionState
+import com.cc3301.comicviewer.ui.session.ReaderSession
 import com.cc3301.comicviewer.core.view.pageDecodeWidthPx
 import com.cc3301.comicviewer.core.view.readerScrollAnchor
 import com.cc3301.comicviewer.core.view.readerLanding
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 跨书两段式确认状态（3.jpg 风格确认条）。
@@ -799,7 +792,7 @@ private fun ReaderSessionContent(
     }
 }
 
-@OptIn(FlowPreview::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReaderSessionBody(
     source: Source,
@@ -832,6 +825,8 @@ private fun ReaderSessionBody(
     // 阅读模式在设置里切换（spec 故事 25）；回到阅读器时重新读取，全局生效
     val mode = remember { AppSettings.readingMode }
     val direction = remember { AppSettings.pageDirection }
+    // 阅读会话模块：预取调度与进度回写（`ui/session/ReaderSession.kt`）
+    val readerSession = remember(bookId, mode) { ReaderSession(scope, ServiceLocator.appScope) }
 
     // 本次打开的阅读位置与**每页**比例：挂在阅读页条目级的 ViewModel 上（`ReaderSessionState`），
     // 内容写进条目保存态——Activity 重建与进程被系统杀掉后都回来（spec §重建后的位置恢复）
@@ -1069,73 +1064,32 @@ private fun ReaderSessionBody(
     // 视口宽还没测到的首帧记 0：页解码退回本页容器宽（见 [ReaderPage]）。
     val decodeWidthPx = if (viewportW > 0f) pageDecodeWidthPx(viewportW) else 0
 
-    // 条漫滚动预取：窗口随当前页滑动（档位见 [ReaderPageTier]），只在条漫模式且阅读页在组合里时跑。
-    // 作废口径与预览条、封面预取同一套：窗口一变 → 还没开始的任务直接丢，已经在取/解的跑完。
-    // 句柄也进 effect 的键：同书重开 / 打开失败重试会换新句柄，新发出的任务改用新句柄取数
-    //（已经在解的那几张仍跑完——内存键只有书与宽度，它们落进同一把键）。
-    val prefetchLedger = remember(bookId, mode) { PagePrefetchLedger() }
-    // 任务在完成回调里（IO 线程）要把自己摘掉，因此用并发容器
-    val prefetchJobs = remember(bookId, mode) { ConcurrentHashMap<Int, Job>() }
+    // 条漫滚动预取：窗口与调度在阅读会话模块里（[ReaderSession]）；这里只挂载并把当前页喂给模块
     val pageTier = ServiceLocator.readerPageTier
     DisposableEffect(bookId, mode) {
         onDispose {
-            // 离开阅读页 / 切到单页：预取停（还没开始的随任务取消；已在取的那几页也一起取消，与「取消不是失败」同一口径）
-            prefetchJobs.values.forEach { it.cancel() }
-            prefetchJobs.clear()
+            // 离开阅读页 / 切到单页：预取全停（还没开始的随任务取消，已开始的也一起取消）
+            readerSession.stopPrefetch()
         }
     }
     LaunchedEffect(bookId, handle, mode, decodeWidthPx, pageTier) {
         if (mode != ReadingMode.WEBTOON || decodeWidthPx <= 0) return@LaunchedEffect
-        // 视口宽度变了（旋转）：旧窗口按旧宽解出来的图换页后也用不上——没开始的任务直接丢，开始过的跑完
-        prefetchLedger.dropPending(keep = emptySet()).forEach { stale ->
-            prefetchJobs.remove(stale)?.cancel()
-        }
+        readerSession.restartPrefetch(
+            pageCount = handle.pageCount,
+            after = pageTier.prefetchAfter,
+            before = pageTier.prefetchBefore,
+            loadPage = { index ->
+                images.decodePage(handle, index, decodeWidthPx, CoverBytePriority.Prefetch) {
+                    pageBytes.load(handle, index, PageLoadSource.Prefetch)
+                }
+            },
+        )
         snapshotFlow { host.currentPage() }.collect { page ->
-            val window = PagePrefetch.pages(
-                currentPage = page,
-                pageCount = handle.pageCount,
-                after = pageTier.prefetchAfter,
-                before = pageTier.prefetchBefore,
-            )
-            // 窗口一变：没开始、又不在新窗口里的任务直接丢（已经开始的不抢占，跑完为止）
-            prefetchLedger.dropPending(window.toSet()).forEach { stale ->
-                prefetchJobs.remove(stale)?.cancel()
-            }
-            // 这一批任务的令牌：同一页被下一批重新领取时令牌不同，旧任务迟到的收尾不会动新任务的账
-            val owner = Any()
-            val starts = prefetchLedger.begin(
-                owner = owner,
-                pages = window,
-                // 在屏页由可见页那条路取解，优先级更高：预取不跟它抢同一页
-                excluded = host.visiblePages(),
+            readerSession.onPrefetchPage(
+                page = page,
+                visiblePages = host.visiblePages(),
                 cached = { index -> images.cachedPage(bookId, index, decodeWidthPx) != null },
             )
-            for (index in starts) {
-                // 先挂进表再启动：收尾回调按表把自己摘掉，不会留下一个已完成的 Job
-                val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-                    try {
-                        // 已经被下一次窗口变化丢掉：任务还没开始，直接返回（不白取一页）
-                        if (!prefetchLedger.start(index, owner)) return@launch
-                        images.decodePage(handle, index, decodeWidthPx, CoverBytePriority.Prefetch) {
-                            // 取字节走预取档（与预览格同一让位优先级，诊断行用 source=prefetch 分开）
-                            pageBytes.load(handle, index, PageLoadSource.Prefetch)
-                        }
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        // 同一批次内不重试：失败结算后，要不要再解由下一次窗口变化决定；
-                        // 滚到那一页时阅读页自己会取，并按页给出失败提示与重试
-                    }
-                }
-                prefetchJobs[index] = job
-                // 收尾挂在完成回调上（不是协程体的 finally）：被取消在开工之前的任务也会走到这里。
-                // **带身份**：只摘「还是这一条」、只结算「还是这一批领的那一页」——
-                // 被丢掉的旧任务不能摘掉同页的新任务、也不能把新任务的领取提前放掉。
-                job.invokeOnCompletion {
-                    if (prefetchJobs.remove(index, job)) prefetchLedger.settle(index, owner)
-                }
-                job.start()
-            }
         }
     }
 
@@ -1156,29 +1110,16 @@ private fun ReaderSessionBody(
     // 书 id 一变（换书）本效果重跑，离开本页随组合一起取消（不白列一层）。
     LaunchedEffect(bookId) { warmNeighborsQuietly(source, bookId) }
 
-    // 统一进度写入：APP 级域 fire-and-forget（协程不随组合取消）
-    val savePage = remember(source, bookId, handle) {
-        { page: Int ->
-            ServiceLocator.appScope.launch {
-                runCatching { source.writeProgress(bookId, page, handle.pageCount) }
-            }
-            Unit
-        }
-    }
-
-    // 阅读中节流保存（spec）：2000ms 时间窗合并快速翻动，停顿后落盘最新页。
-    // 窗口取这么长的理由：每写一次都会让**常驻的浏览页**（进阅读器不销毁）重算一次进度映射并重组，
-    // Komga 来源还会多一次回传服务器的往返；停 2 秒写一次仍然抗得住「读到一半被杀」。
+    // 进度回写：2 秒节流与退出兜底都在阅读会话模块里（[ReaderSession]）；这里只把当前页喂给模块
     LaunchedEffect(host, bookId) {
-        snapshotFlow { host.currentPage() }
-            .drop(1)                 // 起始页不写：打开那一下不写进度（写点在阅读中与离开阅读页）
-            .debounce(2000)
-            .collect { page -> savePage(page) }
+        readerSession.restartProgress { page ->
+            source.writeProgress(bookId, page, handle.pageCount)
+        }
+        snapshotFlow { host.currentPage() }.collect { page -> readerSession.onProgressPage(page) }
     }
-
     // 退出兜底写（节流尾窗内的停留页由此补上）
     DisposableEffect(host, bookId) {
-        onDispose { savePage(host.currentPage()) }
+        onDispose { readerSession.flushProgress(host.currentPage()) }
     }
 
     // 菜单开启时系统返回优先关菜单；抽屉开着时这一处也让位（那次返回只关抽屉）。
