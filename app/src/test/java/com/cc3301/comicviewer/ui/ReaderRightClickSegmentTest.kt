@@ -10,8 +10,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
-import com.cc3301.comicviewer.core.input.ClickAdmission
-import com.cc3301.comicviewer.core.input.ReaderTapEffect
+import androidx.compose.runtime.remember
+import com.cc3301.comicviewer.core.reader.ZoomGeometry
+import com.cc3301.comicviewer.ui.session.ReaderSession
+import com.cc3301.comicviewer.ui.session.ReaderSessionPort
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,6 +53,32 @@ class ReaderRightClickSegmentTest {
     ): Pair<Probe, ComposeView> {
         val probe = Probe()
         val view = composeViewInActivity {
+            val session = remember {
+                ReaderSession(
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                    progressScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                    frameClock = { awaitCancellation() },
+                )
+            }
+            // 点中区 = 单击（呼出菜单）、双击放大按落点取几何：两个效果在这里计数
+            val port = remember {
+                object : ReaderSessionPort {
+                    override fun canMoveOnePage(forward: Boolean): Boolean = false
+                    override suspend fun moveOnePage(forward: Boolean) = Unit
+                    override suspend fun goPrev(): Boolean = false
+                    override suspend fun goNext(): Boolean = false
+                    override suspend fun neighborId(prev: Boolean): String? = null
+                    override fun openMenu() { probe.taps++ }
+                    override fun onCrossBook(forward: Boolean, targetBookId: String?) = Unit
+                    override fun zoomGeometry(page: Int): ZoomGeometry {
+                        probe.doubles++
+                        return ZoomGeometry(0f, 0f, page, 0f, 0f, 0f, 0f)
+                    }
+                    override fun doubleTapScale(): Float = 1f
+                    override fun pageAt(x: Float, y: Float): Int = 0
+                    override fun viewportWidth(): Float = SCREEN_W.toFloat()
+                }
+            }
             MaterialTheme {
                 Box(
                     Modifier
@@ -62,20 +94,7 @@ class ReaderRightClickSegmentTest {
                             }
                         }
                         .pointerInput(Unit) {
-                            detectReaderTapGestures(
-                                // 可见态、不在回前台屏蔽与手势带内：这几条只看「一次右键算几次」
-                                admission = ClickAdmission(
-                                    foregroundAllowsClick = { true },
-                                    bottomStripPx = 0f,
-                                ),
-                                onEffect = { effect ->
-                                    when (effect) {
-                                        is ReaderTapEffect.SingleTap -> probe.taps++
-                                        is ReaderTapEffect.DoubleTap -> probe.doubles++
-                                        else -> Unit
-                                    }
-                                },
-                            )
+                            session.runTapInput(this, port, 0f)
                         },
                 )
             }

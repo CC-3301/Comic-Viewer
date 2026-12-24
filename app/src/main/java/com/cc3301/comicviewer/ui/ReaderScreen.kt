@@ -77,8 +77,6 @@ import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
 import com.cc3301.comicviewer.core.input.WheelHandler
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
-import com.cc3301.comicviewer.core.reader.ZoomController
-import com.cc3301.comicviewer.core.reader.ZoomFrame
 import com.cc3301.comicviewer.core.reader.ZoomGeometry
 import com.cc3301.comicviewer.core.reader.ZoomState
 import com.cc3301.comicviewer.core.reader.wheelSurface
@@ -791,8 +789,18 @@ private fun ReaderSessionBody(
     // 阅读模式在设置里切换（spec 故事 25）；回到阅读器时重新读取，全局生效
     val mode = remember { AppSettings.readingMode }
     val direction = remember { AppSettings.pageDirection }
-    // 阅读会话模块：预取调度与进度回写（`ui/session/ReaderSession.kt`）
-    val readerSession = remember(bookId, mode) { ReaderSession(scope, ServiceLocator.appScope) }
+    // 放大状态按页记忆（spec 故事 32）：翻页/回翻不复位；退出阅读器即丢弃（不持久化）。
+    // 这一份是渲染投影——权威状态在阅读会话模块内，每次变化推一份到这里供组合层重画。
+    val zoomByPage = remember { mutableStateMapOf<Int, ZoomState>() }
+    // 阅读会话模块：预取调度、进度回写、阅读动作、手势与放大（`ui/session/ReaderSession.kt`）
+    val readerSession = remember(bookId, mode) {
+        ReaderSession(
+            scope = scope,
+            progressScope = ServiceLocator.appScope,
+            frameClock = { withFrameNanos { it } },
+            onZoomState = { page, state -> zoomByPage[page] = state },
+        )
+    }
 
     // 本次打开的阅读位置与**每页**比例：挂在阅读页条目级的 ViewModel 上（`ReaderSessionState`），
     // 内容写进条目保存态——Activity 重建与进程被系统杀掉后都回来（spec §重建后的位置恢复）
@@ -833,20 +841,6 @@ private fun ReaderSessionBody(
         )
     }
     val pagerState = rememberPagerState(initialPage = startIndex) { handle.pageCount }
-
-    // 放大状态按页记忆（spec 故事 32）：翻页/回翻不复位；退出阅读器即丢弃（不持久化）。
-    // 这一份是**渲染投影**——权威状态在 [ZoomController] 内，每次变化推一份到这里供组合层重画。
-    val zoomByPage = remember { mutableStateMapOf<Int, ZoomState>() }
-
-    // 放大状态的唯一写入者：喂帧与状态算式都在模块内（`core/reader/ZoomController`）。
-    // 帧循环也由它跑，这里只把渲染节拍（`withFrameNanos`）交给它
-    val zoom = remember {
-        ZoomController(
-            scope = scope,
-            frameClock = { withFrameNanos { it } },
-            onState = { page, state -> zoomByPage[page] = state },
-        )
-    }
 
     // 视口尺寸 + 页在窗口中的位置：把双击点换算成「页内坐标」需要（条漫长图节点远高于视口）
     var viewportW by remember { mutableStateOf(0f) }
@@ -1111,21 +1105,6 @@ private fun ReaderSessionBody(
         }
     }
 
-    /**
-     * 一帧手势输入：几何按作用页现取，指针字段由调用点从事件翻译而来。
-     * [slopPx] = 本段的起手斜率（按输入源分流，见手势段）。
-     */
-    fun gestureFrame(page: Int, segmentStart: Boolean, count: Int, pos: Offset, spanPx: Float, slopPx: Float) =
-        ZoomFrame(
-            geometry = geometryOf(page),
-            segmentStart = segmentStart,
-            pointerCount = count,
-            centroidX = pos.x,
-            centroidY = pos.y,
-            spanPx = spanPx,
-            panSlopPx = slopPx,
-        )
-
     fun pageIndexAt(pos: Offset): Int = readerPageIndexAt(
         pos = pos,
         current = host.currentPage(),
@@ -1155,9 +1134,8 @@ private fun ReaderSessionBody(
                     )
                 }
             }
-            override fun zoomAt(page: Int, x: Float, y: Float) {
-                zoom.onDoubleTap(geometryOf(page), x, y, AppSettings.doubleTapScale)
-            }
+            override fun zoomGeometry(page: Int): ZoomGeometry = geometryOf(page)
+            override fun doubleTapScale(): Float = AppSettings.doubleTapScale
             override fun pageAt(x: Float, y: Float): Int = pageIndexAt(Offset(x, y))
             override fun viewportWidth(): Float = viewportW
         }
@@ -1188,22 +1166,15 @@ private fun ReaderSessionBody(
             viewportH = it.height.toFloat()
         }
         .pointerInput(host, bookId, viewportW, viewportH, bottomGestureStripPx) {
-            readerTapInput(readerSession, sessionPort, bottomGestureStripPx)
+            readerSession.runTapInput(this, sessionPort, bottomGestureStripPx)
         }
         .pointerInput(host, bookId, viewportW, viewportH) {
-            readerZoomPanInput(
-                session = readerSession,
-                zoom = zoom,
-                pageIndexAt = { pos -> pageIndexAt(pos) },
-                gestureFrame = { page, segmentStart, count, pos, spanPx, slopPx ->
-                    gestureFrame(page, segmentStart, count, pos, spanPx, slopPx)
-                },
-            )
+            readerSession.runZoomPanInput(this, sessionPort) { x, y -> pageIndexAt(Offset(x, y)) }
         }
 
     // 视口变化（旋转/多窗口）后按新页框重新钳制已有放大状态：延到布局完成，否则读到的 pageBounds 还是旧尺寸
     LaunchedEffect(viewportW, viewportH) {
-        if (viewportW > 0f && viewportH > 0f) zoom.onViewportChanged { index -> geometryOf(index) }
+        if (viewportW > 0f && viewportH > 0f) readerSession.onViewportChanged { index -> geometryOf(index) }
     }
 
     Box(Modifier.fillMaxSize()) {

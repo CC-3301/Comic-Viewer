@@ -2,6 +2,7 @@ package com.cc3301.comicviewer.ui.session
 
 import com.cc3301.comicviewer.core.input.ClickVerdict
 import com.cc3301.comicviewer.core.input.ReaderTapEffect
+import com.cc3301.comicviewer.core.reader.ZoomGeometry
 import com.cc3301.comicviewer.core.reader.VolumeAction
 import com.cc3301.comicviewer.core.source.PerfTiming
 import com.cc3301.comicviewer.core.touch.TapIntent
@@ -186,7 +187,7 @@ class ReaderSessionTest {
         var width = 300f
         val moved = mutableListOf<Boolean>()
         val crossBooks = mutableListOf<Pair<Boolean, String?>>()
-        val zooms = mutableListOf<Triple<Int, Float, Float>>()
+        val zooms = mutableListOf<Int>()
         var menuOpened = 0
         var prevCalls = 0
         var nextCalls = 0
@@ -198,7 +199,11 @@ class ReaderSessionTest {
         override suspend fun neighborId(prev: Boolean): String? = neighbor
         override fun openMenu() { menuOpened++ }
         override fun onCrossBook(forward: Boolean, targetBookId: String?) { crossBooks += forward to targetBookId }
-        override fun zoomAt(page: Int, x: Float, y: Float) { zooms += Triple(page, x, y) }
+        override fun zoomGeometry(page: Int): ZoomGeometry {
+            zooms += page
+            return ZoomGeometry(0f, 0f, page, 0f, 0f, 0f, 0f)
+        }
+        override fun doubleTapScale(): Float = 1f
         override fun pageAt(x: Float, y: Float): Int = page
         override fun viewportWidth(): Float = width
     }
@@ -254,7 +259,7 @@ class ReaderSessionTest {
         runCurrent()
         assertEquals("右区 = 下一页", 1, port.nextCalls)
         session.onTapEffect(ReaderTapEffect.DoubleTap(250f, 20f), port)
-        assertEquals("双击不触发翻页，只按落点所在页放大", Triple(7, 250f, 20f), port.zooms.single())
+        assertEquals("双击不触发翻页，只按落点所在页放大", listOf(7), port.zooms)
     }
 
     @Test
