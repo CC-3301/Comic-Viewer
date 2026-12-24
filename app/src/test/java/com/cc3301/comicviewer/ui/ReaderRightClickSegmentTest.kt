@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.runtime.remember
 import com.cc3301.comicviewer.core.reader.ZoomGeometry
 import com.cc3301.comicviewer.ui.session.ReaderSession
 import com.cc3301.comicviewer.ui.session.ReaderSessionPort
@@ -30,7 +29,7 @@ import org.robolectric.annotation.Config
  * 「带次键状态的 touch 按下/抬起」与 generic 的 [MotionEvent.ACTION_BUTTON_PRESS]/[MotionEvent.ACTION_BUTTON_RELEASE]，
  * 前者被点按识别器当成一次鼠标点击，后者不得再落成任何效果——否则一次右键会算两次。
  *
- * 真组合 [detectReaderTapGestures]，真往 [ComposeView] 发这两种事件，数点按与双击效果。
+ * 真组合 `ReaderSession.runTapInput`，真往 [ComposeView] 发这两种事件，数点按与双击效果。
  * 要锁住的三件事：一次右键**只数到一次单击**、右键双击**与左键一样只放大一次**、
  * 只有 generic 事件而没有按下的那一段**一个效果都不发**。
  * 正向对照（`鼠标左键点击照常产生一次单击` / `触摸点击照常产生一次单击`）：同一份组合里真点一次要能数到一次，
@@ -52,33 +51,29 @@ class ReaderRightClickSegmentTest {
         onPointerEvent: () -> Unit = {},
     ): Pair<Probe, ComposeView> {
         val probe = Probe()
+        val session = ReaderSession(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            progressScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            frameClock = { awaitCancellation() },
+        )
+        // 点中区 = 单击（呼出菜单）、双击放大按落点取几何：两个效果在这里计数
+        val port = object : ReaderSessionPort {
+            override fun canMoveOnePage(forward: Boolean): Boolean = false
+            override suspend fun moveOnePage(forward: Boolean) = Unit
+            override suspend fun goPrev(): Boolean = false
+            override suspend fun goNext(): Boolean = false
+            override suspend fun neighborId(prev: Boolean): String? = null
+            override fun openMenu() { probe.taps++ }
+            override fun onCrossBook(forward: Boolean, targetBookId: String?) = Unit
+            override fun zoomGeometry(page: Int): ZoomGeometry {
+                probe.doubles++
+                return ZoomGeometry(0f, 0f, page, 0f, 0f, 0f, 0f)
+            }
+            override fun doubleTapScale(): Float = 1f
+            override fun pageAt(x: Float, y: Float): Int = 0
+            override fun viewportWidth(): Float = SCREEN_W.toFloat()
+        }
         val view = composeViewInActivity {
-            val session = remember {
-                ReaderSession(
-                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
-                    progressScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
-                    frameClock = { awaitCancellation() },
-                )
-            }
-            // 点中区 = 单击（呼出菜单）、双击放大按落点取几何：两个效果在这里计数
-            val port = remember {
-                object : ReaderSessionPort {
-                    override fun canMoveOnePage(forward: Boolean): Boolean = false
-                    override suspend fun moveOnePage(forward: Boolean) = Unit
-                    override suspend fun goPrev(): Boolean = false
-                    override suspend fun goNext(): Boolean = false
-                    override suspend fun neighborId(prev: Boolean): String? = null
-                    override fun openMenu() { probe.taps++ }
-                    override fun onCrossBook(forward: Boolean, targetBookId: String?) = Unit
-                    override fun zoomGeometry(page: Int): ZoomGeometry {
-                        probe.doubles++
-                        return ZoomGeometry(0f, 0f, page, 0f, 0f, 0f, 0f)
-                    }
-                    override fun doubleTapScale(): Float = 1f
-                    override fun pageAt(x: Float, y: Float): Int = 0
-                    override fun viewportWidth(): Float = SCREEN_W.toFloat()
-                }
-            }
             MaterialTheme {
                 Box(
                     Modifier
