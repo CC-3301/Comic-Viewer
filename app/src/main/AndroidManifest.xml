@@ -26,9 +26,11 @@
         android:usesCleartextTraffic="true"
         android:supportsRtl="false"
         android:theme="@style/Theme.ComicViewer">
+        <!-- 任务栏/导航模式/窗口尺寸与输入设备变化不重建 Activity：鼠标自动隐藏触发这些配置变化时，阅读位置不丢、不重开书 -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|navigation|keyboard|keyboardHidden|density">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
