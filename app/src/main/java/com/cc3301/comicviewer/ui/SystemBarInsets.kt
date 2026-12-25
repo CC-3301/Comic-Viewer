@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 
@@ -51,7 +52,8 @@ internal fun stableTopAppBarInsets(): WindowInsets =
 @Composable
 internal fun provideStableSystemBarInsets(content: @Composable () -> Unit) {
     val livePx = WindowInsets.systemBars.toInsetsPx()
-    var seen by remember { mutableStateOf(livePx) }
+    // 旋转不重建 Activity：按方向重置粘性上限，避免竖屏的底栏高度被带进横屏
+    var seen by remember(LocalConfiguration.current.orientation) { mutableStateOf(livePx) }
     val merged = seen.maxPerEdge(livePx)
     SideEffect { seen = merged }
     CompositionLocalProvider(
