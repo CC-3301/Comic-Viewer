@@ -92,6 +92,8 @@ internal class ReaderSession(
     frameClock: suspend () -> Long = { 0L },
     /** 某页放大状态变化：界面据此重画 */
     onZoomState: (Int, ZoomState) -> Unit = { _, _ -> },
+    /** 双击放大发生：界面据此恢复指针显隐计时 */
+    private val onDoubleTapZoom: () -> Unit = {},
 ) {
     private val zoom = ZoomController(scope = scope, frameClock = frameClock, onState = onZoomState)
 
@@ -234,6 +236,7 @@ internal class ReaderSession(
     fun onTapEffect(effect: ReaderTapEffect, port: ReaderSessionPort) {
         when (effect) {
             is ReaderTapEffect.DoubleTap -> {
+                onDoubleTapZoom()
                 val page = port.pageAt(effect.x, effect.y)
                 zoom.onDoubleTap(port.zoomGeometry(page), effect.x, effect.y, port.doubleTapScale())
             }

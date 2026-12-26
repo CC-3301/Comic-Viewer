@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -62,6 +63,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -74,6 +78,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cc3301.comicviewer.core.concurrent.catchingNonCancellation
+import com.cc3301.comicviewer.core.input.POINTER_MOVE_DEAD_ZONE_DP
+import com.cc3301.comicviewer.core.input.PointerAutoHide
+import com.cc3301.comicviewer.core.input.PointerPanel
 import com.cc3301.comicviewer.core.input.WheelHandler
 import com.cc3301.comicviewer.core.reader.ReadingMode
 import com.cc3301.comicviewer.core.reader.VolumeAction
@@ -109,6 +116,8 @@ import com.cc3301.comicviewer.core.view.readerScrollAnchor
 import com.cc3301.comicviewer.core.view.readerLanding
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -792,6 +801,26 @@ private fun ReaderSessionBody(
     // 放大状态按页记忆（spec 故事 32）：翻页/回翻不复位；退出阅读器即丢弃（不持久化）。
     // 这一份是渲染投影——权威状态在阅读会话模块内，每次变化推一份到这里供组合层重画。
     val zoomByPage = remember { mutableStateMapOf<Int, ZoomState>() }
+    // 指针自动隐藏（spec §鼠标指针）：判据在 `core/input/PointerAutoHide`（时钟注入，单测锁定），
+    // 这里只做事件翻译与图标切换。
+    val autoHide = remember { PointerAutoHide() }
+    // 界面侧的指针状态只有一个出处：判据类每次改完，界面从同一时刻重读一次（剩余延时由判据类按同一时钟算）。
+    // 图标只订阅 hidden；剩余延时只在 effect 里读——在组合体里读它会让整棵正文随每一次鼠标移动重组。
+    var pointerState by remember { mutableStateOf(autoHide.state()) }
+    val pointerHidden by remember { derivedStateOf { pointerState.hidden } }
+    // 驱动判据的唯一入口：界面各处事件只经这里改状态，改完立刻重读。
+    fun feedPointer(action: PointerAutoHide.() -> Unit) {
+        autoHide.action()
+        pointerState = autoHide.state()
+    }
+    // 到点收敛：只留一个等待中的协程，鼠标每动一次用新的剩余延时换掉旧的等待（collectLatest）。
+    // 剩余延时只在 snapshotFlow 里读：在组合体里读它会让整棵正文随每一次鼠标移动重组。
+    LaunchedEffect(autoHide) {
+        snapshotFlow { pointerState.hideDelayMillis }.collectLatest { remaining ->
+            if (remaining > 0L) delay(remaining)
+            feedPointer { advance() }
+        }
+    }
     // 阅读会话模块：预取调度、进度回写、阅读动作、手势与放大（`ui/session/ReaderSession.kt`）
     val readerSession = remember(bookId, mode) {
         ReaderSession(
@@ -799,6 +828,7 @@ private fun ReaderSessionBody(
             progressScope = ServiceLocator.appScope,
             frameClock = { withFrameNanos { it } },
             onZoomState = { page, state -> zoomByPage[page] = state },
+            onDoubleTapZoom = { feedPointer { onDoubleTapZoom() } },
         )
     }
 
@@ -806,6 +836,12 @@ private fun ReaderSessionBody(
     // 内容写进条目保存态——Activity 重建与进程被系统杀掉后都回来（spec §重建后的位置恢复）
     val sessionState: ReaderSessionState = viewModel()
     val density = LocalDensity.current
+    val deadZonePx by rememberUpdatedState(with(density) { POINTER_MOVE_DEAD_ZONE_DP.dp.toPx() })
+    // 根容器的悬停图标（spec §鼠标指针）：隐藏＝系统的无图标（TYPE_NULL），恢复＝系统箭头。
+    // 图标只在这里构造一次，不随重组重取。
+    val hiddenPointerIcon = remember(context) {
+        PointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL))
+    }
 
     /** 一屏高（dp）：首屏要取几页页头、页高退路都用它 */
     val oneScreenHeightDp = with(density) { containerHeightPx.toDp().value }
@@ -983,6 +1019,13 @@ private fun ReaderSessionBody(
     // Activity 重建保持、换书与退出阅读器随 entry 一起重置（spec §阅读菜单的显隐状态）
     val menuState: ReaderMenuState = viewModel()
     var confirm by remember { mutableStateOf<CrossBookConfirm?>(null) }
+    // 面板（阅读菜单 / 跨书条）在场触发恢复 / 重新计时：显隐本身各自承载，这里只消费它们
+    LaunchedEffect(menuState.menuVisible) {
+        feedPointer { setPanelPresent(PointerPanel.MENU, menuState.menuVisible) }
+    }
+    LaunchedEffect(confirm != null) {
+        feedPointer { setPanelPresent(PointerPanel.CROSS_BOOK, confirm != null) }
+    }
 
     // 回前台点击屏蔽（spec §回前台点击屏蔽）：窗口重新获得焦点起算 300ms 内的点击一律丢弃。
     // 判据在 `core/input/ForegroundClickGate`（时钟注入，单测锁定），由阅读会话在窗口焦点回调里起算。
@@ -1177,7 +1220,42 @@ private fun ReaderSessionBody(
         if (viewportW > 0f && viewportH > 0f) readerSession.onViewportChanged { index -> geometryOf(index) }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // 指针自动隐藏挂在**整屏内容**的根容器上，统一接收正文、菜单与跨书条的鼠标活动。
+    // `overrideDescendants = true` 才盖得住子项自带的图标；隐藏＝系统的无图标，只换 icon 值。
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerHoverIcon(if (pointerHidden) hiddenPointerIcon else PointerIcon.Default, overrideDescendants = true)
+            // 这里只做事件翻译，判据在 `core/input/PointerAutoHide`：鼠标位置（含按住拖动）喂判据，
+            // 鼠标按下恢复指针，触摸立即隐藏；滚轮不喂判据。
+            // 读 Initial 阶段：先于列表/分页器消费看到事件。
+            .pointerInput(autoHide) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        when (event.type) {
+                            PointerEventType.Move -> {
+                                val change = event.changes.firstOrNull()
+                                // 悬停事件只认鼠标指针：触摸与手写笔不计入移动，也不重置计时
+                                if (change != null && change.type == PointerType.Mouse) {
+                                    feedPointer { onMove(change.position.x, change.position.y, deadZonePx) }
+                                }
+                            }
+                            PointerEventType.Press -> {
+                                val change = event.changes.firstOrNull()
+                                if (change != null) {
+                                    if (change.type == PointerType.Mouse) {
+                                        feedPointer { onPress() }
+                                    } else {
+                                        feedPointer { onTouch() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+    ) {
         // 页内容那一层：整屏淡入**只包页内容**，菜单与跨书条都在它之外——页面还没出来时
         // 点中区呼出的菜单因此**立刻看得见**（把菜单与页内容一起门控在 alpha 0 上时，页到位才一起冒出来）。
         // alpha 在 `graphicsLayer` 的 block 里读（不在组合期读）：淡入期间只失效图层，不重组这两屏。
