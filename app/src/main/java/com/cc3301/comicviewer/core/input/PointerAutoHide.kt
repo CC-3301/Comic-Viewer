@@ -18,7 +18,7 @@ internal enum class PointerPanel {
  * 指针自动隐藏在界面侧的全部状态：显隐 + 距离隐藏还剩的毫秒数。
  * 两者由 [PointerAutoHide.state] 在同一时刻读出，界面因此只有一个状态出处。
  */
-internal data class PointerAutoHideState(val hidden: Boolean, val hideDelayMillis: Long)
+internal data class PointerAutoHideState(val hidden: Boolean, val hideDelayRemainingMillis: Long)
 
 /** 指针上一次被承认的位置（px）：判据算的是离这里的直线距离 */
 private data class AcceptedPointerPosition(val x: Float, val y: Float)
@@ -49,7 +49,7 @@ private data class AcceptedPointerPosition(val x: Float, val y: Float)
 internal class PointerAutoHide(
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
-    /** 指针当前是否隐藏（两态：可见 = 系统默认指针，隐藏 = 透明指针） */
+    /** 指针当前是否隐藏（两态：可见 = 系统箭头，隐藏 = 系统的无图标 `TYPE_NULL`） */
     var hidden = false
         private set
 
@@ -113,7 +113,7 @@ internal class PointerAutoHide(
      * 不再另读时钟算绝对时刻。
      */
     fun state(): PointerAutoHideState =
-        PointerAutoHideState(hidden = hidden, hideDelayMillis = hideDelayRemaining())
+        PointerAutoHideState(hidden = hidden, hideDelayRemainingMillis = hideDelayRemaining())
 
     /** 距离隐藏还剩多少毫秒；已经隐藏或任一面板在场时返回 0（没有待处理的计时）。 */
     private fun hideDelayRemaining(): Long =

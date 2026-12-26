@@ -19,6 +19,12 @@ class PointerAutoHideTest {
         autoHide.advance()
     }
 
+    /** 鼠标进入并移动到一个被承认的位置：3 秒计时从这里起算 */
+    private fun followMouse(x: Float = 100f, y: Float = 100f) {
+        autoHide.onMove(0f, 0f, 10f)
+        autoHide.onMove(x, y, 10f)
+    }
+
     @Test
     fun `停止移动满 3 秒隐藏`() {
         advanceTo(POINTER_HIDE_DELAY_MILLIS - 1)
@@ -29,8 +35,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `计时从最后一次被承认的移动起算`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         now = 2_000L
         autoHide.onMove(200f, 200f, 10f)
         advanceTo(4_999L)
@@ -41,8 +46,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `隐藏期间位移达到死区立即恢复`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
         assertTrue(autoHide.hidden)
         autoHide.onMove(150f, 100f, 10f)
@@ -51,8 +55,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `死区内的抖动不重置计时`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         now = 2_000L
         autoHide.onMove(105f, 104f, 10f)
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
@@ -61,8 +64,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `来回摆动互相抵消不累加`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         repeat(5) {
             now += 500L
             autoHide.onMove(107f, 100f, 10f)
@@ -76,8 +78,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `斜向位移按直线距离判`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         now = 2_000L
         // dx、dy 各 8px 都不足 10，但直线距离约 11.3px 达到死区
         autoHide.onMove(108f, 108f, 10f)
@@ -89,8 +90,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `达到死区的移动更新上一次被承认的位置`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         now = 2_000L
         autoHide.onMove(120f, 100f, 10f)
         now = 3_000L
@@ -104,8 +104,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `隐藏期间死区内的抖动不恢复`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
         assertTrue(autoHide.hidden)
         autoHide.onMove(105f, 105f, 10f)
@@ -122,17 +121,15 @@ class PointerAutoHideTest {
 
     @Test
     fun `死区按每次传入的像素判`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         autoHide.onMove(112f, 100f, 20f)
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
         assertTrue(autoHide.hidden)
     }
 
     @Test
-    fun `隐藏期间不停被承认的移动就一直可见`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+    fun `等待隐藏期间不停被承认的移动就一直可见`() {
+        followMouse()
         now = 2_000L
         autoHide.onMove(200f, 100f, 10f)
         now = 4_000L
@@ -143,8 +140,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `隐藏时按下恢复指针并重新计时`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
         assertTrue(autoHide.hidden)
         now = 4_000L
@@ -158,8 +154,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `可见时按下不重置计时`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         now = 2_000L
         autoHide.onPress()
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
@@ -168,16 +163,14 @@ class PointerAutoHideTest {
 
     @Test
     fun `触摸立即隐藏`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         autoHide.onTouch()
         assertTrue(autoHide.hidden)
     }
 
     @Test
     fun `面板出现恢复指针并暂停隐藏`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
         assertTrue(autoHide.hidden)
         now = 4_000L
@@ -207,8 +200,7 @@ class PointerAutoHideTest {
 
     @Test
     fun `双击放大恢复并重新计时`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
         assertTrue(autoHide.hidden)
         now = 4_000L
@@ -222,11 +214,10 @@ class PointerAutoHideTest {
 
     @Test
     fun `状态给出显隐与剩余延时`() {
-        autoHide.onMove(0f, 0f, 10f)
-        autoHide.onMove(100f, 100f, 10f)
+        followMouse()
         now = 1_000L
-        assertEquals(PointerAutoHideState(hidden = false, hideDelayMillis = 2_000L), autoHide.state())
+        assertEquals(PointerAutoHideState(hidden = false, hideDelayRemainingMillis = 2_000L), autoHide.state())
         advanceTo(POINTER_HIDE_DELAY_MILLIS)
-        assertEquals(PointerAutoHideState(hidden = true, hideDelayMillis = 0L), autoHide.state())
+        assertEquals(PointerAutoHideState(hidden = true, hideDelayRemainingMillis = 0L), autoHide.state())
     }
 }

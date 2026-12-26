@@ -816,7 +816,7 @@ private fun ReaderSessionBody(
     // 到点收敛：只留一个等待中的协程，鼠标每动一次用新的剩余延时换掉旧的等待（collectLatest）。
     // 剩余延时只在 snapshotFlow 里读：在组合体里读它会让整棵正文随每一次鼠标移动重组。
     LaunchedEffect(autoHide) {
-        snapshotFlow { pointerState.hideDelayMillis }.collectLatest { remaining ->
+        snapshotFlow { pointerState.hideDelayRemainingMillis }.collectLatest { remaining ->
             if (remaining > 0L) delay(remaining)
             feedPointer { advance() }
         }
@@ -1019,9 +1019,15 @@ private fun ReaderSessionBody(
     // Activity 重建保持、换书与退出阅读器随 entry 一起重置（spec §阅读菜单的显隐状态）
     val menuState: ReaderMenuState = viewModel()
     var confirm by remember { mutableStateOf<CrossBookConfirm?>(null) }
-    // 面板（阅读菜单 / 跨书条）在场触发恢复 / 重新计时：显隐本身各自承载，这里只消费它们
+    // 面板（阅读菜单 / 跨书条）在场触发恢复 / 重新计时：显隐本身各自承载，这里只消费它们。
+    // 菜单退场有 200ms 滑动动画，动画收完才算退场；期间重新打开会取消等待、面板保持在场。
     LaunchedEffect(menuState.menuVisible) {
-        feedPointer { setPanelPresent(PointerPanel.MENU, menuState.menuVisible) }
+        if (menuState.menuVisible) {
+            feedPointer { setPanelPresent(PointerPanel.MENU, true) }
+        } else {
+            delay(ReaderMenuTransitions.EXIT_DURATION_MILLIS.toLong())
+            feedPointer { setPanelPresent(PointerPanel.MENU, false) }
+        }
     }
     LaunchedEffect(confirm != null) {
         feedPointer { setPanelPresent(PointerPanel.CROSS_BOOK, confirm != null) }
