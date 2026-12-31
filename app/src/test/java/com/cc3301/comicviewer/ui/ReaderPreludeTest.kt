@@ -266,7 +266,7 @@ class ReaderPreludeTest {
             navigate = { events += "navigate" },
         )
 
-        assertEquals("先导航、后交句柄（票 #122 改序）", listOf("navigate", "ready"), events)
+        assertEquals("先导航、后交句柄", listOf("navigate", "ready"), events)
         assertSame("就绪的句柄交给阅读页（省掉它自己那次打开）", opening, ready)
     }
 

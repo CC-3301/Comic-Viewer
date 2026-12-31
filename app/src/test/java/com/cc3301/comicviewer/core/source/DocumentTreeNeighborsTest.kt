@@ -104,7 +104,7 @@ class DocumentTreeNeighborsTest {
         assertEquals("父层本次会话没被列过：本次不给邻居", Neighbors(null, null), src.neighbors("root/B.cbz"))
 
         assertEquals("降级路径下父层一次都不列", 0, root.childrenCalls)
-        assertEquals("降级路径下一次子目录探测都不发生（本票主诉）", 0, probesOf(a, c))
+        assertEquals("降级路径下一次子目录探测都不发生", 0, probesOf(a, c))
         assertEquals("也不为邻位去按 id 取节点（resolve 只发生在被打开的这本书自己）", 1, backend.resolveCalls)
     }
 

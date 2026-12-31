@@ -46,7 +46,7 @@ class AppSettingsTest {
     }
 
     @Test
-    fun `票 20 三项设置可写可读 每次写入都递增版本号`() {
+    fun `三项设置可写可读 每次写入都递增版本号`() {
         val before = AppSettings.revision
 
         AppSettings.orientation = OrientationMode.LANDSCAPE

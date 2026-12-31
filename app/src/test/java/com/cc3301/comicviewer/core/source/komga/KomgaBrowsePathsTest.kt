@@ -51,7 +51,7 @@ class KomgaBrowsePathsTest {
     }
 
     @Test
-    fun `r1 的中文段名仍认 并归一成 token`() {
+    fun `旧版的中文段名仍认 并归一成 token`() {
         // 段名是稳定 token，但早期落过库的中文段必须照旧解析
         assertEquals(KomgaBrowsePath.Collections, KomgaBrowsePaths.parse("/收藏"))
         assertEquals(KomgaBrowsePath.Series, KomgaBrowsePaths.parse("/系列"))

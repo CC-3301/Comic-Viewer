@@ -123,7 +123,7 @@ class DocumentTreeEnumerationPerformanceTest {
         assertTrue("第一次取封面要读包", afterFirst > 0)
 
         assertEquals("cbz-p1.jpg", String(source.coverBytes(archive)!!))
-        assertEquals("二次取封面命中落盘缓存，不再读包（票 10「封面生成后缓存」）", afterFirst, transport.readCalls)
+        assertEquals("二次取封面命中落盘缓存，不再读包（封面生成后缓存）", afterFirst, transport.readCalls)
     }
 
     @Test

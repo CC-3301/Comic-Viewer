@@ -59,7 +59,7 @@ class ListEntriesPageCountTest {
         val entries = entries(source(backend))
 
         assertEquals(
-            "枚举期不解包、不读图、也不逐级下取封面（票 #30）",
+            "枚举期不解包、不读图、也不逐级下取封面",
             emptyList<String>(),
             backend.readPaths,
         )

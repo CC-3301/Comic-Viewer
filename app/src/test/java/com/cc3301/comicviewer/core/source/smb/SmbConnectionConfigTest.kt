@@ -49,7 +49,7 @@ class SmbConnectionConfigTest {
     }
 
     @Test
-    fun `票前的明文 configJson 照旧解析成同样的配置`() {
+    fun `改动前的明文 configJson 照旧解析成同样的配置`() {
         // 存量库形状：密码明文
         val legacy =
             """{"host":"nas.local","share":"comics","rootPath":"manga","username":"reader","password":"s3cret","domain":"WORKGROUP","port":4450}"""

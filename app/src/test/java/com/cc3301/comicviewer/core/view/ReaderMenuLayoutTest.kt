@@ -365,7 +365,7 @@ class ReaderMenuLayoutTest {
             ReaderMenuLayout.PANEL_PAGE_LABEL_MIN_SP >= ReaderMenuLayout.PREVIEW_LABEL_MAX_SP,
         )
         // 三档字号层级：标题 ≥ 页码 > 格内页码。
-        assertTrue("标题上限不得再是 #67 的 32sp", ReaderMenuLayout.PANEL_TITLE_MAX_SP <= 24f)
+        assertTrue("标题上限不得再是 32sp", ReaderMenuLayout.PANEL_TITLE_MAX_SP <= 24f)
         assertTrue("格内页码下限不得低于原 labelSmall 的 11sp", ReaderMenuLayout.PREVIEW_LABEL_MIN_SP >= 11f)
     }
 
@@ -443,7 +443,7 @@ class ReaderMenuLayoutTest {
     @Test
     fun `标题上方留白不超过 8dp 且为正`() {
         val top = ReaderMenuLayout.PANEL_TITLE_TOP_PADDING_DP
-        assertTrue("面板顶边到标题行顶的留白 ${top}dp 必须 ≤ 8dp（票 #67 AC2）", top <= 8f)
+        assertTrue("面板顶边到标题行顶的留白 ${top}dp 必须 ≤ 8dp", top <= 8f)
         assertTrue("标题不得贴死面板顶边（留白为正）", top > 0f)
     }
 

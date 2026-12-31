@@ -135,7 +135,7 @@ class DocumentTreeContainerContentsTest {
         val entries = source.listEntries(a.id, SortMode.NAME)
         assertEquals("只列出这一层的 100 个条目", 100, entries.size)
         assertTrue(entries.all { it.isBook })
-        assertTrue("枚举期不给页数（票 #36）", entries.all { it.pageCount == null })
+        assertTrue("枚举期不给页数", entries.all { it.pageCount == null })
         assertEquals("列本层 1 次：不为页数逐包开包", mapOf("/A" to 1), backend.childrenCalls)
         assertEquals("枚举期一个字节都不读", emptyList<String>(), backend.readPaths)
         assertEquals(
@@ -159,7 +159,7 @@ class DocumentTreeContainerContentsTest {
         val entries = source.listEntries(a.id, SortMode.NAME)
         assertEquals("条目数 = 子目录数", 100, entries.size)
         assertTrue(entries.all { it.isBook })
-        assertTrue("枚举期不给页数（票 #36）", entries.all { it.pageCount == null })
+        assertTrue("枚举期不给页数", entries.all { it.pageCount == null })
         assertEquals(
             "进入 A 不会产出 1000 页（容器不是一本书）",
             BookOpenResult.NotABook,
@@ -219,7 +219,7 @@ class DocumentTreeContainerContentsTest {
 
         val book = source.listEntries(null, SortMode.NAME).single()
 
-        assertTrue("压缩包不看内容就算书（枚举期不读包内条目，票 #36）", book.isBook)
+        assertTrue("压缩包不看内容就算书（枚举期不读包内条目）", book.isBook)
         assertEquals("打开得到 0 页：阅读器的 `pageCount == 0` 分支给出中文空态，不是一直转圈", 0, openedBook(source, book.id).pageCount)
     }
 

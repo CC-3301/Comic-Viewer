@@ -46,14 +46,14 @@ class ReaderMenuTransitionsTest {
     @Test
     fun `时长与位移幅度就是真机验收拍板的那一档 出现 300ms 消失 200ms 与整幅高`() {
         assertEquals(
-            "维护者 2026-09-27 第三轮口径：出现 300ms（原先出现/消失共用一支：250ms → 180ms → 100ms；拆开后出现支走过 50ms → 120ms，" +
-                "r8 拉到 500ms 真机验收不通过 ⇒ 收到 350ms（出现曲线同时换成 (0f, 0f, 0.6f, 1f)）；" +
-                "350ms 那一档真机仍判「点了没立刻动」⇒ 本轮收到 300ms，出现曲线回到 (0.25f, 0.5f, 0.7f, 1f)）",
+            "维护者 2026-09-27 验收口径：出现 300ms（原先出现/消失共用一支：250ms → 180ms → 100ms；拆开后出现支走过 50ms → 120ms，" +
+                "500ms 真机验收不通过 ⇒ 收到 350ms（出现曲线同时换成 (0f, 0f, 0.6f, 1f)）；" +
+                "350ms 那一档真机仍判「点了没立刻动」⇒ 随后收到 300ms，出现曲线回到 (0.25f, 0.5f, 0.7f, 1f)）",
             300,
             ReaderMenuTransitions.ENTER_DURATION_MILLIS,
         )
         assertEquals(
-            "消失 200ms（维护者 2026-09-27 第三轮从 r8 的 250ms 收下来；曲线本票自 r8 起「不变」）：起步略慢、末尾冲出屏幕",
+            "消失 200ms（维护者 2026-09-27 验收定档，从 250ms 收下来；曲线自此「不变」）：起步略慢、末尾冲出屏幕",
             200,
             ReaderMenuTransitions.EXIT_DURATION_MILLIS,
         )
@@ -78,7 +78,7 @@ class ReaderMenuTransitionsTest {
     @Test
     fun `点了到看见仍是静等加出现两支之和`() {
         assertEquals(
-            "双击等待 150ms + 出现 300ms = 450ms（维护者 2026-09-27 第三轮口径；r8 是 150 + 500 = 650ms、r2 是 150 + 350 = 500ms）",
+            "双击等待 150ms + 出现 300ms = 450ms（维护者 2026-09-27 验收口径；此前两档是 150 + 500 = 650ms、150 + 350 = 500ms）",
             450L,
             ReaderTapGesture.DOUBLE_TAP_WINDOW_MILLIS + ReaderMenuTransitions.ENTER_DURATION_MILLIS,
         )
@@ -101,9 +101,9 @@ class ReaderMenuTransitionsTest {
     @Test
     fun `出现曲线起步略快于匀速到顶几乎停下`() {
         assertEquals(
-            "维护者 2026-09-27 第三轮口径 CubicBezier(0.25f, 0.5f, 0.7f, 1f)——起步略快于匀速、到顶几乎停下；" +
+            "维护者 2026-09-27 验收口径 CubicBezier(0.25f, 0.5f, 0.7f, 1f)——起步略快于匀速、到顶几乎停下；" +
                 "读数（数值法解 x → t，与 CubicBezierEasing.transform 同一算法）：头 1/6 时长处 0.289（= 匀速的 1.73 倍）、" +
-                "x = 5/6 处 0.958；对照 r2 那条 (0f, 0f, 0.6f, 1f)：0.254（= 1.52 倍）、0.953 ⇒ 起步那一截更慢，真机「点了没立刻动」",
+                "x = 5/6 处 0.958；对照此前那条 (0f, 0f, 0.6f, 1f)：0.254（= 1.52 倍）、0.953 ⇒ 起步那一截更慢，真机「点了没立刻动」",
             CubicBezierEasing(0.25f, 0.5f, 0.7f, 1f),
             ReaderMenuTransitions.ENTER_EASING,
         )
@@ -143,7 +143,7 @@ class ReaderMenuTransitionsTest {
         assertTrue(
             "出现 ${ReaderMenuTransitions.ENTER_DURATION_MILLIS}ms 走到 $ENTER_FIRST_VISIBLE_FRAME_DEADLINE_MILLIS" +
                 "ms 时进度 $progressAtDeadline 必须已越过「面板第一帧进屏幕」的门槛 $firstVisibleProgress" +
-                "（r2 的 350ms + (0, 0, 0.6, 1) 在这里只有 0.544 ⇒ 面板到 151.5ms 才进屏幕，真机就是「点了没立刻动」）",
+                "（此前的 350ms + (0, 0, 0.6, 1) 在这里只有 0.544 ⇒ 面板到 151.5ms 才进屏幕，真机就是「点了没立刻动」）",
             progressAtDeadline >= firstVisibleProgress,
         )
     }
@@ -158,7 +158,7 @@ class ReaderMenuTransitionsTest {
     @Test
     fun `消失曲线由菜单自己声明 起步略慢末尾冲出屏幕`() {
         assertEquals(
-            "r8 口径 CubicBezier(0.3f, 0.1f, 0.7f, 0.15f)：起步斜率 ≈ 0.32（略慢）、末段 ≈ 2.68（末尾冲出屏幕）；" +
+            "此前的 CubicBezier(0.3f, 0.1f, 0.7f, 0.15f)：起步斜率 ≈ 0.32（略慢）、末段 ≈ 2.68（末尾冲出屏幕）；" +
                 "上一轮复用的 NavTransitions 那条 (0.3f, 0f, 0.8f, 0.15f) 起步斜率 ≈ 0.02（先愣一下）",
             CubicBezierEasing(0.3f, 0.1f, 0.7f, 0.15f),
             ReaderMenuTransitions.EXIT_EASING,

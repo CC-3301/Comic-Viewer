@@ -139,7 +139,7 @@ class ConnectionChangeTest {
         val saved = SavedConnection(displayName = "本机漫画（改）", configJson = conn.configJson + "/new")
         runBlocking { ConnectionStore(db.connectionDao(), session).update(conn, saved) }
 
-        assertNull("配置变了就整片作废（票 #74）：重进不再命中旧快照", store.read(CONTAINER))
+        assertNull("配置变了就整片作废：重进不再命中旧快照", store.read(CONTAINER))
         assertNull("会话槽位同步清空", session.browsingSourceIfResolved(conn.id))
         awaitCloseCount("旧会话来源必须释放", 1, backends.single()::closeCount)
         val row = runBlocking { db.connectionDao().byId(conn.id) }!!

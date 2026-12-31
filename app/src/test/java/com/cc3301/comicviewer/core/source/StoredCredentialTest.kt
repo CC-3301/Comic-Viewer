@@ -55,7 +55,7 @@ class StoredCredentialTest {
     }
 
     @Test
-    fun `票前的明文原样读出 存量连接不动它也能连`() {
+    fun `改动前的明文原样读出 存量连接不动它也能连`() {
         assertEquals("s3cret", StoredCredential.reveal("s3cret"))
         assertFalse(StoredCredential.isEncrypted("s3cret"))
         assertTrue(StoredCredential.isEncrypted(StoredCredential.protect("s3cret")))

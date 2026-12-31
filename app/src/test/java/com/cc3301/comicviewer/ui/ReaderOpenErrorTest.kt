@@ -39,7 +39,7 @@ class ReaderOpenErrorTest {
     }
 
     @Test
-    fun `超时失败沿用 #91 的中文提示（可直接展示）`() {
+    fun `超时失败沿用中文提示（可直接展示）`() {
         val timeout = SourceReadTimeoutException("打开超时（60 秒）：root/A；请检查网络/服务器后重试")
 
         assertEquals(timeout.message, readerOpenErrorMessage(timeout))

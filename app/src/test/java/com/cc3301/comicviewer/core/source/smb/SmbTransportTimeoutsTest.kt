@@ -22,7 +22,7 @@ class SmbTransportTimeoutsTest {
     @Test
     fun `建连超时 10 秒`() {
         assertEquals(
-            "票 #113 修法 2：15 秒 → 10 秒（维护者拍板；5 秒太激进）",
+            "15 秒 → 10 秒（维护者拍板；5 秒太激进）",
             10L,
             SmbjTransport.CONNECT_TIMEOUT_SECONDS,
         )
@@ -31,7 +31,7 @@ class SmbTransportTimeoutsTest {
     @Test
     fun `读超时保持 45 秒 别与建连超时混改`() {
         assertEquals(
-            "读超时（withSoTimeout）与建连超时是两个量，本票不动它",
+            "读超时（withSoTimeout）与建连超时是两个量，本次改动不动它",
             45L,
             SmbjTransport.READ_TIMEOUT_SECONDS,
         )

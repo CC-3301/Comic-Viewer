@@ -347,7 +347,7 @@ class BrowserBackStackSyncTest {
         assertEquals("设置层被收掉，浏览层留在阅读器之下", 0, layers(Routes.SETTINGS))
         assertEquals("浏览层不重复", 2, browserLayers())
         assertEquals(Routes.READER, nav.currentDestination?.route)
-        assertEquals("栈里只有一条阅读器 entry（票 #68 换 entry 语义不变）", 1, layers(Routes.READER))
+        assertEquals("栈里只有一条阅读器 entry（换 entry 语义不变）", 1, layers(Routes.READER))
 
         nav.popBackStack() // 返回 = 退出阅读器
         assertEquals("回到进入前的子文件夹", 7L to "dir-sub", browserLocation())

@@ -95,6 +95,6 @@ class EntryNameTextTest {
         val oneLine = nameBlockHeightPx(oneLineName, gridMode = false)
         val twoLine = nameBlockHeightPx(twoLineName, gridMode = false)
 
-        assertTrue("列表行高随名称 1/2 行变化是既有行为（票 #94 不动列表档）", twoLine > oneLine)
+        assertTrue("列表行高随名称 1/2 行变化是既有行为（不动列表档）", twoLine > oneLine)
     }
 }

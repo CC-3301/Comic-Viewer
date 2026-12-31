@@ -13,7 +13,7 @@
       targetSdk 34 下默认禁止明文，不放开则用户填的 http:// 地址必连不上
     -->
     <!--
-      启动图标：icon/roundIcon 都指向同一个 adaptive icon（issue #37）。
+      启动图标：icon/roundIcon 都指向同一个 adaptive icon。
       没有单独一部位图圆图标——圆形遮罩由启动器对同一份三层自适应图标施加，
       另起一套 round 素材反而会变成两套图标。
     -->

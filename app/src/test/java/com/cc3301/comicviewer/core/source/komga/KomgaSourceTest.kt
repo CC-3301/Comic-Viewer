@@ -459,7 +459,7 @@ class KomgaSourceTest {
             src.cachedEntries(prefix + "/series/s1", SortMode.NAME),
         )
         assertNull(
-            "发布时间档能按页直取，因此它的会话内列表只由直取的第 0 页写（整层枚举不写，票 #124）",
+            "发布时间档能按页直取，因此它的会话内列表只由直取的第 0 页写（整层枚举不写）",
             src.cachedEntries(prefix + "/series/s1", SortMode.RELEASE_TIME),
         )
         // 把该键写出来（直取第 0 页）：不先写，「其它排序方式一起失效」那条断言就咬不住前缀清键
@@ -632,7 +632,7 @@ class KomgaSourceTest {
     }
 
     @Test
-    fun `r1 的中文段起始路径仍认 起点不丢`() = runBlocking<Unit> {
+    fun `旧版的中文段起始路径仍认 起点不丢`() = runBlocking<Unit> {
         // 段名是稳定 token，但早期落过库的中文段必须照旧认（存量连接不丢起点）
         val src = KomgaSource(
             api = api(),
@@ -803,7 +803,7 @@ class KomgaSourceTest {
 
         assertFalse("取之前缓存里没有", src.hasCachedCoverBytes(id))
         assertEquals("cover-page-b1-1", String(src.coverBytes(id)!!))
-        assertTrue("取到后缓存里有（票 #108 r4 的预取判据）", src.hasCachedCoverBytes(id))
+        assertTrue("取到后缓存里有（预取判据）", src.hasCachedCoverBytes(id))
         assertEquals("第二次走会话缓存", "cover-page-b1-1", String(src.coverBytes(id)!!))
         assertEquals("同一 id 只问服务器一次", listOf("page1/b1"), fake.coverRequests)
 

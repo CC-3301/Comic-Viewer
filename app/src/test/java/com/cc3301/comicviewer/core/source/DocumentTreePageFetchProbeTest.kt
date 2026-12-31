@@ -84,7 +84,7 @@ class DocumentTreePageFetchProbeTest {
 
         assertTrue(
             "图片书这条页路径不发 remoteRead——判读「没走网络」不能只看 remoteRead 的缺席，否则会把" +
-                "网络慢反向排除（票 #113 r4）。若这条断言红了，说明该路径开始发 remoteRead，判读规则要同步改：" +
+                "网络慢反向排除。若这条断言红了，说明该路径开始发 remoteRead，判读规则要同步改：" +
                 "lines=" + recordedLines(),
             recordedLines().none { it.startsWith("remoteRead") },
         )

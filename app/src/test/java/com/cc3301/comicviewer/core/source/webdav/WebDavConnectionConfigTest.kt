@@ -45,7 +45,7 @@ class WebDavConnectionConfigTest {
     }
 
     @Test
-    fun `票前的明文 configJson 照旧解析 存量连接不动也能连`() {
+    fun `改动前的明文 configJson 照旧解析 存量连接不动也能连`() {
         val legacy = """{"baseUrl":"https://nas:5006/dav","rootPath":"comics","username":"reader","password":"secret"}"""
 
         assertEquals(full, WebDavConnectionConfig.fromJson(legacy))

@@ -81,7 +81,7 @@ class CoverDecodeTest {
             target >= displayPx,
         )
         assertTrue(
-            "$label density=$density: 分桶过冲 ${target - displayPx} 必须 ≤32px（票面口径）",
+            "$label density=$density: 分桶过冲 ${target - displayPx} 必须 ≤32px（规格口径）",
             target - displayPx <= 32f,
         )
     }
@@ -179,8 +179,8 @@ class CoverDecodeTest {
         assertTrue("解码宽度 $target 必须 ≥ 实际显示宽度 $displayPx", target >= displayPx)
         val long = CoverDecode.plan(800, 8000, target, GRID, REGION)
         assertTrue("800×8000 的长条在出货几何下仍走可见带", long.region)
-        assertEquals("保留宽度 = 目标宽度（#60 后 480）", target, long.retainedWidth)
-        assertEquals("保留高度 = 目标宽度 × 格比例 4:3（#60 后 640）", 640, long.retainedHeight)
+        assertEquals("保留宽度 = 目标宽度（480）", target, long.retainedWidth)
+        assertEquals("保留高度 = 目标宽度 × 格比例 4:3（640）", 640, long.retainedHeight)
     }
 
     @Test
@@ -452,7 +452,7 @@ class CoverDecodeTest {
     }
 
     @Test
-    fun `裁剪解码的瞬态峰值把目标面算进去 且不超本票要守的量级`() {
+    fun `裁剪解码的瞬态峰值把目标面算进去 且不超本次改动要守的量级`() {
         // 峰值口径：`setTargetSize` 交给解码器的是「整张源 × s」的目标面
         // （像素数 = 格宽² × 源高宽比，与源宽无关），它是解码器真建的一张位图，与区域带同一把尺子。
         cropTargetSources.forEach { (width, height) ->
@@ -469,7 +469,7 @@ class CoverDecodeTest {
                 (long.decodedWidth * long.decodedHeight).toLong(),
             )
             assertTrue(
-                "${width}×$height 的峰值 ${long.peakByteCount} 必须 ≤ 本票点名的 12.8MB 量级",
+                "${width}×$height 的峰值 ${long.peakByteCount} 必须 ≤ 本次改动点名的 12.8MB 量级",
                 long.peakByteCount <= CoverDecode.BAND_PEAK_BUDGET_BYTES,
             )
         }
@@ -502,7 +502,7 @@ class CoverDecodeTest {
             long.decodedByteCount < 3_000_000,
         )
         assertEquals(
-            "峰值 = 目标面 + 保留（票 #85 r1 评审 P2-1：不再只算保留位图）",
+            "峰值 = 目标面 + 保留（不再只算保留位图）",
             long.decodedByteCount + long.retainedByteCount,
             long.peakByteCount,
         )
@@ -622,7 +622,7 @@ class CoverDecodeTest {
     @Test
     fun `大缩小比的带计划带去网点 两条解码器都给出`() {
         // 1600×2400：带 1600×2133（裁高不裁宽），保留 512×683，缩小比 3.125 ≥ 1.5 → σ=1.25
-        // （峰值 = 源 + 盒 ≈ 7.7MB：与票面的「带 + 目标」两张同量级，预算内）
+        // （峰值 = 源 + 盒 ≈ 7.7MB：与规格口径的「带 + 目标」两张同量级，预算内）
         listOf(REGION, CROP).forEach { decoder ->
             val plan = CoverDecode.plan(1600, 2400, gridTarget, GRID, decoder)
             assertTrue("16:24 长条必须走带几何", plan.region)

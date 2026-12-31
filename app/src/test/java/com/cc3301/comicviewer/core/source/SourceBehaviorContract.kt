@@ -187,7 +187,7 @@ abstract class SourceBehaviorContract {
     fun `书的条目带封面 列表不统计页数`() = runTest {
         val source = newSource(tempRoot())
         val seriesA = rootEntry(source, "series-a")
-        assertNull("枚举期不统计页数（票 #36）", seriesA.pageCount)
+        assertNull("枚举期不统计页数", seriesA.pageCount)
         assertNotNull(seriesA.coverUri)
         assertTrue(seriesA.coverUri!!.endsWith("page1.jpg"))
     }
@@ -198,7 +198,7 @@ abstract class SourceBehaviorContract {
         val folderOnly = rootEntry(source, "folder-only")
         assertNull(folderOnly.pageCount)
         // 枚举期不再逐级下取容器封面位置：封面字节只为可见行走 coverBytes，规则不变
-        assertNull("枚举期不给容器封面位置（票 #30）", folderOnly.coverUri)
+        assertNull("枚举期不给容器封面位置", folderOnly.coverUri)
         assertEquals("png-bytes", String(source.coverBytes(folderOnly.id)!!))
     }
 
@@ -206,7 +206,7 @@ abstract class SourceBehaviorContract {
     fun `混合列表同时给出图片条目与子目录条目`() = runTest {
         val source = newSource(tempRoot())
         val mixed = rootEntry(source, "mixed")
-        assertFalse("混合目录（本层图片 + 子目录）是容器：点它进浏览列表，图片与子目录都各自可选（票 #97）", mixed.isBook)
+        assertFalse("混合目录（本层图片 + 子目录）是容器：点它进浏览列表，图片与子目录都各自可选", mixed.isBook)
         val inner = source.listEntries(mixed.id, SortMode.NAME)
         assertEquals(
             listOf("book-b", "cover1.png", "cover2.png", "plain", "z-book"),
@@ -214,7 +214,7 @@ abstract class SourceBehaviorContract {
         )
         // 图片条目：从该图连读（页数在打开书时才得出，见下一条断言）
         val cover1 = inner.first { it.name == "cover1.png" }
-        assertNull("枚举期不统计页数（票 #36）", cover1.pageCount)
+        assertNull("枚举期不统计页数", cover1.pageCount)
         assertEquals("从该图连读到末图共 2 页", 2, openedBook(source, cover1.id).pageCount)
         // 含图子文件夹是书；纯文件夹是容器
         assertEquals(true, inner.first { it.name == "book-b" }.isBook)
@@ -324,7 +324,7 @@ abstract class SourceBehaviorContract {
         assertEquals(Neighbors(prev = ep2, next = seriesA), source.neighbors(ep10))
         assertEquals(Neighbors(prev = ep10, next = null), source.neighbors(seriesA))
         assertEquals(
-            "容器不在书序列里：票 #97 起 cbz 是容器（它里面的压缩包在下一层各自为书）",
+            "容器不在书序列里：cbz 是容器（它里面的压缩包在下一层各自为书）",
             Neighbors(prev = null, next = null),
             source.neighbors(rootEntry(source, "cbz").id),
         )
@@ -393,9 +393,9 @@ abstract class SourceBehaviorContract {
 
         val a = entries.first { it.name == "a.cbz" }
         assertTrue("CBZ 应当作书", a.isBook)
-        assertNull("ComicInfo.xml 不算页，且枚举期不读包内条目（票 #36）", a.pageCount)
+        assertNull("ComicInfo.xml 不算页，且枚举期不读包内条目", a.pageCount)
         // 压缩包封面也不在枚举期解出：可见行才走按需通路，封面仍是包内首页
-        assertNull("枚举期不给压缩包封面（票 #30）", a.coverUri)
+        assertNull("枚举期不给压缩包封面", a.coverUri)
         assertEquals("a-2", String(source.coverBytes(a.id)!!))
 
         val b = entries.first { it.name == "b.cbz" }
@@ -440,7 +440,7 @@ abstract class SourceBehaviorContract {
 
         val entry = source.listEntries(null, SortMode.NAME).first { it.name == "empty.cbz" }
 
-        assertTrue("压缩包不看内容就算书（枚举期不读包内条目，票 #36）", entry.isBook)
+        assertTrue("压缩包不看内容就算书（枚举期不读包内条目）", entry.isBook)
         val result = source.openBook(entry.id)
         assertTrue("书存在但一页都没有 → EmptyBook，界面显示中文空态", result is BookOpenResult.EmptyBook)
         assertEquals("0 页句柄：不是一直转圈", 0, (result as BookOpenResult.EmptyBook).handle.pageCount)

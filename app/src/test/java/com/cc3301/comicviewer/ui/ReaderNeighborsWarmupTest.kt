@@ -53,7 +53,7 @@ class ReaderNeighborsWarmupTest {
 
         val thrown = runCatching { warmNeighborsQuietly(source, "root/B.cbz") }.exceptionOrNull()
 
-        assertTrue("取消必须原样抛出（票 #26 登记项：裸 runCatching 会把取消当失败）：$thrown", thrown is CancellationException)
+        assertTrue("取消必须原样抛出（裸 runCatching 会把取消当失败）：$thrown", thrown is CancellationException)
     }
 
     /** 只记录「谁被调用」的 Source 假体：补齐通路之外的方法被调到这里就会在断言里露出来 */

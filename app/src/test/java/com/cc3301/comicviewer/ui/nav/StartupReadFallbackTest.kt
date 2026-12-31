@@ -153,13 +153,13 @@ class StartupReadFallbackTest {
     }
 
     @Test
-    fun `传输故障不算不是书：照常进阅读器 保留 #91 的重试路径`() = runTest {
+    fun `传输故障不算不是书：照常进阅读器 保留重试路径`() = runTest {
         val offline = FailingSource(emptySource(), SmbException(SmbFailureKind.TIMEOUT, "连接超时"))
 
         val outcome = resolveStartupRead(offline, lastRead, lastBrowsing)
 
         assertEquals(
-            "断链/超时是暂时性失败：阅读器照旧显示中文错误 + 点此重试（#91 口径不回退）",
+            "断链/超时是暂时性失败：阅读器照旧显示中文错误 + 点此重试（不回退）",
             StartupTarget.OpenReader(lastRead),
             outcome.target,
         )

@@ -319,7 +319,7 @@ class CrossBookBarTest {
         assertEquals("条的点击面（黑底）顶边应在屏底往上 64dp + 底部 inset", barTopY(screen), scan.barTop)
         assertEquals("动作格命中区顶边应贴条顶", scan.barTop, scan.confirmTop)
         assertEquals(
-            "r2 根因：命中区必须一直铺到屏幕底边（视觉格整格可点）——原先只到 64dp 内容带，" +
+            "根因：命中区必须一直铺到屏幕底边（视觉格整格可点）——原先只到 64dp 内容带，" +
                 "按钮格下半段是死区",
             screen.height - 1,
             scan.confirmBottom,
@@ -511,14 +511,14 @@ class CrossBookBarTest {
         assertTrue("中格应有字（否则本断言无意义）", mid.ink > 0)
         assertTrue("中格「第一页」的墨迹必须是中性色族（纯白）；橙字在这里只会留下暖色像素", mid.neutral > 0)
         assertTrue("中格墨迹里中性的应占多数", mid.neutral > mid.warm)
-        assertEquals("中格区里不该有暖色像素：橙色只属于按钮格（r3 口径）", 0, mid.warm)
+        assertEquals("中格区里不该有暖色像素：橙色只属于按钮格（规格口径）", 0, mid.warm)
         assertTrue("中格墨迹必须真的到纯白（三通道都 ≥ 240），灰字不会有这种像素", mid.white > 0)
         // 动作格（同一方向的左格）仍是暖色橙：「按钮文案与配色不变」在像素上也钉一道
         val action = rendered.inkStats(8, screen.width / 3 - 8, barTop + 2, bottom - 1)
         assertTrue("左格应有字（否则本断言无意义）", action.ink > 0)
         assertTrue("左格「上一本书」的墨迹必须是暖色橙", action.warm > 0)
         assertTrue("左格墨迹里暖色的应占多数", action.warm > action.neutral)
-        assertEquals("按钮格不该出现纯白像素：白色只属于中格位置标签（r3 口径）", 0, action.white)
+        assertEquals("按钮格不该出现纯白像素：白色只属于中格位置标签（规格口径）", 0, action.white)
     }
 
 }

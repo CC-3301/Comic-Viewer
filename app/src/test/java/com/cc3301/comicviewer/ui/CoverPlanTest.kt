@@ -160,7 +160,7 @@ class CoverPlanTest {
     }
 
     @Test
-    fun `走 uri 的封面不吃重取键（票 #53）`() {
+    fun `走 uri 的封面不吃重取键`() {
         val uri = "content://media/external/images/1"
         val before = CoverPlan.of(CoverSizing.OwnAspect(56.dp), density = density, reloadKey = 0)
         val after = CoverPlan.of(CoverSizing.OwnAspect(56.dp), density = density, reloadKey = 1)

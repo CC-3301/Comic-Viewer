@@ -166,7 +166,7 @@ class DocumentTreeIncrementalProbeTest {
         val source = documentSource(FakeTreeBackend(root))
 
         assertFalse(
-            "前置：探测失败降级为容器（#51 口径）",
+            "前置：探测失败降级为容器",
             source.listEntries(null, SortMode.NAME).first { it.name == "第002话" }.isBook,
         )
 

@@ -50,7 +50,7 @@ class CrossBookBarStyleTest {
         // 按钮格仍是橙：AC「按钮文案与配色不变」的可读性口径一并保住
         val orange = worstCaseContrast(CROSS_BOOK_ACTION_COLOR)
         assertTrue(
-            "橙按钮在白页档上实测 $orange 仍须 ≥ 4.5（r2 已达标，r3 不改按钮色就不该掉下来）",
+            "橙按钮在白页档上实测 $orange 仍须 ≥ 4.5（此前已达标，不改按钮色就不该掉下来）",
             orange >= 4.5,
         )
     }
@@ -60,7 +60,7 @@ class CrossBookBarStyleTest {
         val r2 = worstCaseContrastAt(CrossBookBarLayout.BAR_ALPHA)
         val r1 = worstCaseContrastAt(0.6f)
         assertTrue(
-            "r2 加深条底（$r1 → $r2）后白页档上的对比度必须上升：加深底色的口径与「文字看得清」同向",
+            "加深条底（$r1 → $r2）后白页档上的对比度必须上升：加深底色的口径与「文字看得清」同向",
             r2 > r1,
         )
         assertTrue("加深到 0.78 后必须过 AA", r2 >= 4.5)

@@ -167,7 +167,7 @@ class ReaderMenuTierGeometryTest {
      * 两者都在「2.5–2.9 可接受」区间内（见 `手机竖屏一屏两到三张`）。
      */
     @Test
-    fun `票面算例 363 乘 800 内宽 323 面板四成 预览条 201dp`() {
+    fun `规格算例 363 乘 800 内宽 323 面板四成 预览条 201dp`() {
         val height = 800f
         val inner = 323f
         assertEquals("面板 = 40% × 屏高（本算例 320dp）", 320f, panelHeight(height, inner), 0.05f)

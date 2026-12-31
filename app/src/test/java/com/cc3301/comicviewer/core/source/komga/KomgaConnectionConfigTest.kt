@@ -46,7 +46,7 @@ class KomgaConnectionConfigTest {
     }
 
     @Test
-    fun `票前的明文 configJson 照旧解析 存量连接不动也能连`() {
+    fun `改动前的明文 configJson 照旧解析 存量连接不动也能连`() {
         val legacy =
             """{"baseUrl":"https://komga.example.com","username":"me@example.com","password":"pw","apiKey":"key"}"""
 
@@ -137,7 +137,7 @@ class KomgaConnectionConfigTest {
     }
 
     @Test
-    fun `r1 落过的 path 键与中文段名都还认`() {
+    fun `旧版落过的 path 键与中文段名都还认`() {
         // 字段/键改名为 browsePath、段名改稳定 token，但存量连接不能因此丢起点
         assertEquals(
             "/collections/c1",

@@ -127,7 +127,7 @@ class OpenBookEntryTest {
     fun `点击那一帧就导航 前置随后入槽`() = runBlocking {
         val (navigated, delivered) = openEntry(this, source())
 
-        assertTrue("导航不等前置（票 #122：滑入在点击那一帧开始）", navigated)
+        assertTrue("导航不等前置（滑入在点击那一帧开始）", navigated)
         assertEquals("前置按这本书自己的落点开书并交付", "root", delivered?.handle?.id)
     }
 

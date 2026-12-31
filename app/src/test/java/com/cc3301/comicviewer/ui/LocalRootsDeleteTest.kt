@@ -132,7 +132,7 @@ class LocalRootsDeleteTest {
         // 2) 会话级来源同时释放（不留未关闭的会话与陈旧列表缓存）
         awaitCloseCount("删除必须释放该连接的会话级来源", 1, backends.single()::closeCount)
         runBlocking { deleteLocalConnection(session, deleted.id) } // 重复点确认：不再关一次，也不抛
-        assertEquals("同一实例只关一次（票 #30 P1 纪律）", 1, backends.single().closeCount)
+        assertEquals("同一实例只关一次", 1, backends.single().closeCount)
 
         // 3) 删除不顺带改「上次停留的位置」：指针仍指向被删的连接，改名/清指针是启动时既有退化路径的事
         //    （AppNav.prepareStartup 的浏览分支：按 id 查不到连接 → 清指针 + 回落首页）。那条分支是组合期

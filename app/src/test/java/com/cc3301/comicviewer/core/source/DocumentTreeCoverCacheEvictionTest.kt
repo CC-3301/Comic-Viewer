@@ -41,7 +41,7 @@ class DocumentTreeCoverCacheEvictionTest {
         backend.resetCounters()
         val middle = entries[10]
         assertTrue(
-            "缓存里确实有它（票 #108 r4 的预取判据：只读内存、不 resolve）",
+            "缓存里确实有它（预取判据：只读内存、不 resolve）",
             source.hasCachedCoverBytes(middle.id),
         )
         // 淘汰后「缓存里有没有」必须说实话（预取据此重新拉它，而不是把它永久记成「已预取」）。

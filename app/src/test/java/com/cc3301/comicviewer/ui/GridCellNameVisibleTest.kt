@@ -169,7 +169,7 @@ class GridCellNameVisibleTest {
         val baseGridHeight = CoverLayout.gridCellHeight(cellWidth.value).dp
         assertTrue(
             "前置：本场景必须真的装不下（格高 $baseGridHeight + 间距 + 名字块 ${m.name.height}px 超过槽高 ${m.slot.height}px），" +
-                "否则本用例测不到票 #106 的现象",
+                "否则本用例测不到该现象",
             baseGridHeight + cellSpacing + m.name.height.dp > phoneLandscapeViewport - contentPadding * 2,
         )
         assertTrue("名字块必须完全落在格子槽内（不需要滚动、不被顶出屏幕）", m.name.bottom <= m.slot.bottom)
