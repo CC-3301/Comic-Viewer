@@ -42,4 +42,4 @@ Gradle 8.9 wrapper，侧载分发
 
 ## 许可证
 
-[MIT](LICENSE)
+[MITNC-1.1](LICENSE)
